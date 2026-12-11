@@ -122,8 +122,14 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
     async (targetUser: User, silent = false) => {
       setSyncStatus("syncing");
       try {
-        const { categories: cloudCats, transactions: cloudTxs } =
-          await cloudRepo.fetchAll(targetUser.id);
+        const timeoutPromise = new Promise<never>((_, reject) => {
+          setTimeout(() => reject(new Error("云端同步超时")), 12000);
+        });
+
+        const { categories: cloudCats, transactions: cloudTxs } = await Promise.race([
+          cloudRepo.fetchAll(targetUser.id),
+          timeoutPromise,
+        ]);
 
         let finalCats = cloudCats;
         if (finalCats.length === 0) {
@@ -134,6 +140,9 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
 
         setCategories(finalCats);
         setTransactions(cloudTxs);
+        // 同步缓存一份到本地，确保下次打开或弱网时也能秒开
+        ledgerRepo.saveCategories(finalCats);
+        ledgerRepo.saveTransactions(cloudTxs);
         setSyncStatus("synced");
         if (!silent) {
           showToast("云端数据已同步");
@@ -141,41 +150,51 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       } catch (err) {
         console.error("Supabase sync error:", err);
         setSyncStatus("error");
-        showToast("云端同步失败，请检查网络或数据库配置");
+        if (!silent) {
+          showToast("云端同步超时或失败，请检查网络后重试");
+        }
       }
     },
     [showToast]
   );
 
-  // 初始化本地数据 & 监听 Supabase Auth 会话
+  // 初始化本地数据（立即渲染首屏，不阻塞）& 后台监听 Supabase Auth 会话
   useEffect(() => {
     loadLocalState();
+    // 立即结束首屏加载态，避免弱网/代理波动时卡死在“加载中...”
+    setReady(true);
 
     const supabase = getSupabaseClient();
     if (!supabase) {
-      setReady(true);
       return;
     }
 
     let mounted = true;
 
-    supabase.auth.getSession().then(async ({ data }) => {
-      if (!mounted) return;
-      const currentUser = data.session?.user || null;
-      setUser(currentUser);
-      if (currentUser) {
-        await syncFromCloud(currentUser, true);
-      }
-      if (mounted) setReady(true);
-    });
+    supabase.auth
+      .getSession()
+      .then(({ data }) => {
+        if (!mounted) return;
+        const currentUser = data.session?.user || null;
+        setUser(currentUser);
+        if (currentUser) {
+          void syncFromCloud(currentUser, true);
+        }
+      })
+      .catch((err) => {
+        console.error("Supabase getSession error:", err);
+        if (mounted) {
+          setSyncStatus("error");
+        }
+      });
 
     const { data: authListener } = supabase.auth.onAuthStateChange(
-      async (_event, session) => {
+      (_event, session) => {
         if (!mounted) return;
         const nextUser = session?.user || null;
         setUser(nextUser);
         if (nextUser) {
-          await syncFromCloud(nextUser, true);
+          void syncFromCloud(nextUser, true);
         } else {
           loadLocalState();
         }
