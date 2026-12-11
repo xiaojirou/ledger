@@ -1,0 +1,18 @@
+{
+  "name": "小鲨记账",
+  "short_name": "小鲨记账",
+  "description": "个人专属极简 3 秒记账 PWA 应用",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#FFFFFF",
+  "theme_color": "#FFDA44",
+  "orientation": "portrait",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
