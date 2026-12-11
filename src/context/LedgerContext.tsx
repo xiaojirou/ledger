@@ -189,13 +189,13 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       });
 
     const { data: authListener } = supabase.auth.onAuthStateChange(
-      (_event, session) => {
+      (event, session) => {
         if (!mounted) return;
         const nextUser = session?.user || null;
         setUser(nextUser);
-        if (nextUser) {
+        if (event === "SIGNED_IN" && nextUser) {
           void syncFromCloud(nextUser, true);
-        } else {
+        } else if (event === "SIGNED_OUT") {
           loadLocalState();
         }
       }

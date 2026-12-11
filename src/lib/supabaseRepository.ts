@@ -87,26 +87,42 @@ export const cloudRepo = {
     const supabase = getSupabaseClient();
     if (!supabase) throw new Error("Supabase 未配置");
 
-    const [catRes, txRes] = await Promise.all([
-      supabase
-        .from("categories")
-        .select("*")
-        .eq("user_id", userId)
-        .order("sort_order", { ascending: true }),
-      supabase
+    const catRes = await supabase
+      .from("categories")
+      .select("*")
+      .eq("user_id", userId)
+      .order("sort_order", { ascending: true });
+
+    if (catRes.error) throw catRes.error;
+
+    // 分页循环拉取全部账单，绕过 Supabase(PostgREST) 单次默认 1000 行的限制
+    const pageSize = 1000;
+    const allTxRows: CloudTransactionRow[] = [];
+    let from = 0;
+
+    while (true) {
+      const txRes = await supabase
         .from("transactions")
         .select("*")
         .eq("user_id", userId)
         .order("occurred_on", { ascending: false })
-        .order("created_at", { ascending: false }),
-    ]);
+        .order("created_at", { ascending: false })
+        .order("id", { ascending: true })
+        .range(from, from + pageSize - 1);
 
-    if (catRes.error) throw catRes.error;
-    if (txRes.error) throw txRes.error;
+      if (txRes.error) throw txRes.error;
+      const batch = (txRes.data || []) as CloudTransactionRow[];
+      allTxRows.push(...batch);
+
+      if (batch.length < pageSize) {
+        break;
+      }
+      from += pageSize;
+    }
 
     return {
       categories: ((catRes.data || []) as CloudCategoryRow[]).map(fromCategoryRow),
-      transactions: ((txRes.data || []) as CloudTransactionRow[]).map(fromTransactionRow),
+      transactions: allTxRows.map(fromTransactionRow),
     };
   },
 
