@@ -91,7 +91,7 @@ export function LedgerDetailView({
       <header className="bg-brand text-brand-text pt-safe shrink-0 shadow-sm">
         <div className="px-4 pt-3 pb-4">
           <div className="flex items-center justify-between mb-3">
-            <h1 className="text-base font-bold tracking-tight">小鲨记账</h1>
+            <h1 className="text-base font-bold tracking-tight">JR记账</h1>
             <span className="text-xs opacity-75 tabular-nums">
               结余 {monthBalance >= 0 ? "" : "-"}
               {formatCents(Math.abs(monthBalance))}

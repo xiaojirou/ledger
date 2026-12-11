@@ -3,13 +3,13 @@ import { LedgerProvider } from "@/context/LedgerContext";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "小鲨记账",
+  title: "JR记账",
   description: "个人专属极简 3 秒记账 PWA 应用",
   manifest: "/manifest.json",
   appleWebApp: {
     capable: true,
     statusBarStyle: "default",
-    title: "小鲨记账",
+    title: "JR记账",
   },
   icons: {
     icon: "/icon.svg",

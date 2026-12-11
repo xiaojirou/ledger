@@ -146,7 +146,7 @@ export const AVAILABLE_ICONS = [
 export const THEMES: Record<ThemeId, ThemeConfig> = {
   "shark-yellow": {
     id: "shark-yellow",
-    name: "鲨鱼明黄",
+    name: "经典明黄",
     brand: "#FFDA44",
     brandText: "#1F2937",
     accentSoft: "#FFF7D1",

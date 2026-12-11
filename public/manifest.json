@@ -1,6 +1,6 @@
 {
-  "name": "小鲨记账",
-  "short_name": "小鲨记账",
+  "name": "JR记账",
+  "short_name": "JR记账",
   "description": "个人专属极简 3 秒记账 PWA 应用",
   "start_url": "/",
   "display": "standalone",

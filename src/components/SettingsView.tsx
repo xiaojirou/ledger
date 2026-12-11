@@ -71,7 +71,7 @@ export function SettingsView({ openCategoryModalTrigger = 0 }: SettingsViewProps
 
   const handleExportCsv = () => {
     const csv = buildCsvContent(transactions, categories);
-    triggerFileDownload(csv, `小鲨记账_${getTodayStr()}.csv`, "text/csv;charset=utf-8");
+    triggerFileDownload(csv, `JR记账_${getTodayStr()}.csv`, "text/csv;charset=utf-8");
     showToast("已导出 CSV 表格");
   };
 
@@ -79,7 +79,7 @@ export function SettingsView({ openCategoryModalTrigger = 0 }: SettingsViewProps
     const json = buildJsonBackup(categories, transactions);
     triggerFileDownload(
       json,
-      `小鲨记账备份_${getTodayStr()}.json`,
+      `JR记账备份_${getTodayStr()}.json`,
       "application/json;charset=utf-8"
     );
     showToast("已导出 JSON 备份");
@@ -134,8 +134,8 @@ export function SettingsView({ openCategoryModalTrigger = 0 }: SettingsViewProps
         <div className="px-5 pt-5 pb-6">
           <div className="flex items-center justify-between mb-5">
             <div className="flex items-center gap-3">
-              <div className="w-12 h-12 rounded-full bg-white/90 text-gray-900 font-bold text-lg flex items-center justify-center shadow-sm">
-                鲨
+              <div className="w-12 h-12 rounded-full bg-white/90 text-gray-900 font-bold text-base flex items-center justify-center shadow-sm">
+                JR
               </div>
               <div>
                 <div className="text-base font-bold">个人记账本</div>
