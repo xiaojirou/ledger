@@ -51,6 +51,16 @@ interface LedgerContextValue {
     note: string;
     occurred_on: string;
   }) => void;
+  batchAddTransactions: (
+    items: Array<{
+      id?: string;
+      category_id: string;
+      type: TransactionType;
+      amount_cents: number;
+      note: string;
+      occurred_on: string;
+    }>
+  ) => void;
   updateTransaction: (
     id: string,
     input: {
@@ -307,6 +317,56 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
     [runCloudTask, showToast]
   );
 
+  const batchAddTransactions = useCallback(
+    (
+      items: Array<{
+        id?: string;
+        category_id: string;
+        type: TransactionType;
+        amount_cents: number;
+        note: string;
+        occurred_on: string;
+      }>
+    ) => {
+      if (items.length === 0) return;
+      const now = new Date().toISOString();
+      const created: Transaction[] = items.map((item) => ({
+        id: item.id || generateId("tx"),
+        category_id: item.category_id,
+        type: item.type,
+        amount_cents: item.amount_cents,
+        note: item.note,
+        occurred_on: item.occurred_on,
+        created_at: now,
+        updated_at: now,
+      }));
+
+      setTransactions((prev) => {
+        const map = new Map(prev.map((t) => [t.id, t]));
+        for (const tx of created) {
+          map.set(tx.id, tx);
+        }
+        const next = Array.from(map.values());
+        if (!userRef.current) {
+          ledgerRepo.saveTransactions(next);
+          setLocalBackupCount(next.length);
+        }
+        return next;
+      });
+
+      // 分批 upsert 到云端（每批 200 条，避免单次请求体过大）
+      runCloudTask(async (uid) => {
+        const chunkSize = 200;
+        for (let i = 0; i < created.length; i += chunkSize) {
+          await cloudRepo.upsertTransactions(uid, created.slice(i, i + chunkSize));
+        }
+      });
+
+      showToast(`已成功导入 ${created.length} 笔账单`);
+    },
+    [runCloudTask, showToast]
+  );
+
   const updateTransaction = useCallback(
     (
       id: string,
@@ -537,6 +597,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
         refreshCloudData,
         uploadLocalToCloud,
         addTransaction,
+        batchAddTransactions,
         updateTransaction,
         deleteTransaction,
         addCategory,

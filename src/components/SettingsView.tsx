@@ -23,6 +23,7 @@ import {
   X,
 } from "lucide-react";
 import { AuthModal } from "@/components/AuthModal";
+import { BillImportModal } from "@/components/BillImportModal";
 import { useLedger } from "@/context/LedgerContext";
 import { AVAILABLE_ICONS, THEMES } from "@/lib/constants";
 import { getTodayStr } from "@/lib/format";
@@ -60,6 +61,7 @@ export function SettingsView({ openCategoryModalTrigger = 0 }: SettingsViewProps
   } = useLedger();
 
   const [showAuthModal, setShowAuthModal] = useState(false);
+  const [showBillImport, setShowBillImport] = useState(false);
 
   const [showCategoryModal, setShowCategoryModal] = useState(false);
   const [catTab, setCatTab] = useState<TransactionType>("expense");
@@ -280,6 +282,12 @@ export function SettingsView({ openCategoryModalTrigger = 0 }: SettingsViewProps
         </section>
 
         <section className="bg-white rounded-2xl shadow-sm border border-gray-100 divide-y divide-gray-50 overflow-hidden">
+          <SettingRow
+            icon={<Upload className="w-4 h-4 text-emerald-600" />}
+            title="微信 / 支付宝账单导入"
+            subtitle="支持微信 .xlsx/.csv 与支付宝 .csv 智能分类导入"
+            onClick={() => setShowBillImport(true)}
+          />
           <SettingRow
             icon={<FileSpreadsheet className="w-4 h-4 text-emerald-500" />}
             title="导出 CSV 表格"
@@ -632,6 +640,9 @@ export function SettingsView({ openCategoryModalTrigger = 0 }: SettingsViewProps
       )}
       {/* 云端登录/注册弹窗 */}
       <AuthModal open={showAuthModal} onClose={() => setShowAuthModal(false)} />
+
+      {/* 微信/支付宝账单导入弹窗 */}
+      <BillImportModal open={showBillImport} onClose={() => setShowBillImport(false)} />
     </div>
   );
 }
