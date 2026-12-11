@@ -4,19 +4,25 @@ import React, { useMemo, useRef, useState } from "react";
 import {
   Check,
   ChevronRight,
+  Cloud,
   CloudOff,
+  CloudUpload,
   Download,
   Eye,
   EyeOff,
   FileSpreadsheet,
+  LogIn,
+  LogOut,
   Palette,
   Plus,
+  RefreshCw,
   Smartphone,
   Tags,
   Trash2,
   Upload,
   X,
 } from "lucide-react";
+import { AuthModal } from "@/components/AuthModal";
 import { useLedger } from "@/context/LedgerContext";
 import { AVAILABLE_ICONS, THEMES } from "@/lib/constants";
 import { getTodayStr } from "@/lib/format";
@@ -44,7 +50,16 @@ export function SettingsView({ openCategoryModalTrigger = 0 }: SettingsViewProps
     importBackup,
     clearAllTransactions,
     showToast,
+    isCloudConfigured,
+    user,
+    syncStatus,
+    localBackupCount,
+    signOut,
+    refreshCloudData,
+    uploadLocalToCloud,
   } = useLedger();
+
+  const [showAuthModal, setShowAuthModal] = useState(false);
 
   const [showCategoryModal, setShowCategoryModal] = useState(false);
   const [catTab, setCatTab] = useState<TransactionType>("expense");
@@ -132,19 +147,64 @@ export function SettingsView({ openCategoryModalTrigger = 0 }: SettingsViewProps
       {/* 顶部个人状态卡片 */}
       <header className="bg-brand text-brand-text pt-safe shrink-0 shadow-sm">
         <div className="px-5 pt-5 pb-6">
-          <div className="flex items-center justify-between mb-5">
-            <div className="flex items-center gap-3">
-              <div className="w-12 h-12 rounded-full bg-white/90 text-gray-900 font-bold text-base flex items-center justify-center shadow-sm">
+          <div className="flex items-center justify-between mb-5 gap-2">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-12 h-12 rounded-full bg-white/90 text-gray-900 font-bold text-base flex items-center justify-center shadow-sm shrink-0">
                 JR
               </div>
-              <div>
-                <div className="text-base font-bold">个人记账本</div>
-                <div className="inline-flex items-center gap-1 text-xs opacity-75 mt-0.5">
-                  <CloudOff className="w-3.5 h-3.5" />
-                  <span>V1.0 本地体验模式（V1.1 接入云端）</span>
+              <div className="min-w-0">
+                <div className="text-base font-bold truncate">
+                  {user?.email || "个人记账本"}
+                </div>
+                <div className="inline-flex items-center gap-1 text-xs opacity-80 mt-0.5">
+                  {user ? (
+                    <>
+                      <Cloud className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        {syncStatus === "syncing"
+                          ? "云端同步中..."
+                          : syncStatus === "error"
+                            ? "同步异常，请点击刷新"
+                            : "云端已同步"}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <CloudOff className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        {isCloudConfigured
+                          ? "未登录（当前本地模式）"
+                          : "本地体验模式（待配置云端）"}
+                      </span>
+                    </>
+                  )}
                 </div>
               </div>
             </div>
+
+            {isCloudConfigured && (
+              user ? (
+                <button
+                  type="button"
+                  onClick={refreshCloudData}
+                  disabled={syncStatus === "syncing"}
+                  className="p-2 rounded-full bg-white/30 active:bg-white/50 shrink-0"
+                  title="刷新云端数据"
+                >
+                  <RefreshCw
+                    className={`w-4 h-4 ${syncStatus === "syncing" ? "animate-spin" : ""}`}
+                  />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setShowAuthModal(true)}
+                  className="px-3 py-1.5 rounded-full bg-black/80 text-white text-xs font-semibold shrink-0 active:opacity-80"
+                >
+                  登录同步
+                </button>
+              )
+            )}
           </div>
 
           <div className="grid grid-cols-2 gap-3 bg-white/25 rounded-2xl p-3.5 backdrop-blur-sm">
@@ -162,6 +222,48 @@ export function SettingsView({ openCategoryModalTrigger = 0 }: SettingsViewProps
 
       {/* 设置项列表 */}
       <main className="flex-1 overflow-y-auto px-3 py-3 space-y-3">
+        {/* 云端同步管理区 */}
+        <section className="bg-white rounded-2xl shadow-sm border border-gray-100 divide-y divide-gray-50 overflow-hidden">
+          {!isCloudConfigured ? (
+            <SettingRow
+              icon={<Cloud className="w-4 h-4 text-blue-500" />}
+              title="云端同步（Supabase）"
+              subtitle="配置环境变量后即可登录同步多端数据"
+              onClick={() => showToast("请按 doc/DEPLOY_GUIDE.md 配置 Supabase 密钥")}
+            />
+          ) : !user ? (
+            <SettingRow
+              icon={<LogIn className="w-4 h-4 text-blue-500" />}
+              title="登录 / 注册云端同步"
+              subtitle="手机与电脑实时同步，换机不丢账单"
+              onClick={() => setShowAuthModal(true)}
+            />
+          ) : (
+            <>
+              <SettingRow
+                icon={<RefreshCw className="w-4 h-4 text-emerald-500" />}
+                title="立即刷新云端数据"
+                subtitle={`当前账号：${user.email}`}
+                onClick={refreshCloudData}
+              />
+              {localBackupCount > 0 && (
+                <SettingRow
+                  icon={<CloudUpload className="w-4 h-4 text-blue-500" />}
+                  title="上传本地记录到云端"
+                  subtitle={`检测到本地有 ${localBackupCount} 条记录，点击合并上传`}
+                  onClick={uploadLocalToCloud}
+                />
+              )}
+              <SettingRow
+                icon={<LogOut className="w-4 h-4 text-gray-500" />}
+                title="退出云端登录"
+                subtitle="退出后将切换回本地模式"
+                onClick={signOut}
+              />
+            </>
+          )}
+        </section>
+
         <section className="bg-white rounded-2xl shadow-sm border border-gray-100 divide-y divide-gray-50 overflow-hidden">
           <SettingRow
             icon={<Tags className="w-4 h-4 text-amber-500" />}
@@ -528,6 +630,8 @@ export function SettingsView({ openCategoryModalTrigger = 0 }: SettingsViewProps
           </div>
         </div>
       )}
+      {/* 云端登录/注册弹窗 */}
+      <AuthModal open={showAuthModal} onClose={() => setShowAuthModal(false)} />
     </div>
   );
 }

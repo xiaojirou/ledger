@@ -1,0 +1,57 @@
+-- JR记账 V1.1 Supabase 数据库建表与 RLS 安全策略脚本
+-- 使用方法：在 Supabase 控制台 -> SQL Editor -> New query 中粘贴全部内容并点击 Run
+
+-- 1. 分类表
+create table if not exists public.categories (
+  id text not null,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  name text not null,
+  type text not null check (type in ('expense', 'income')),
+  icon text not null,
+  sort_order integer not null default 0,
+  is_default boolean not null default false,
+  hidden boolean not null default false,
+  created_at timestamptz not null default now(),
+  primary key (user_id, id)
+);
+
+-- 2. 账单明细表（金额以整数“分”存储，避免浮点误差）
+create table if not exists public.transactions (
+  id text not null,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  category_id text not null,
+  type text not null check (type in ('expense', 'income')),
+  amount_cents integer not null check (amount_cents > 0),
+  note text not null default '',
+  occurred_on date not null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  primary key (user_id, id)
+);
+
+-- 索引：加速按用户和日期查询
+create index if not exists idx_transactions_user_date
+  on public.transactions (user_id, occurred_on desc);
+
+create index if not exists idx_categories_user_order
+  on public.categories (user_id, type, sort_order asc);
+
+-- 3. 开启行级安全策略（RLS），确保每个用户只能读写自己的数据
+alter table public.categories enable row level security;
+alter table public.transactions enable row level security;
+
+-- categories 策略
+drop policy if exists "Users can manage own categories" on public.categories;
+create policy "Users can manage own categories"
+  on public.categories
+  for all
+  using (auth.uid() = user_id)
+  with check (auth.uid() = user_id);
+
+-- transactions 策略
+drop policy if exists "Users can manage own transactions" on public.transactions;
+create policy "Users can manage own transactions"
+  on public.transactions
+  for all
+  using (auth.uid() = user_id)
+  with check (auth.uid() = user_id);

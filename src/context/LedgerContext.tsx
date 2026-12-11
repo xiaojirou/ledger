@@ -1,9 +1,19 @@
 "use client";
 
-import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+import type { User } from "@supabase/supabase-js";
 import { DEFAULT_CATEGORIES, THEMES } from "@/lib/constants";
 import { generateId } from "@/lib/format";
 import { ledgerRepo } from "@/lib/repository";
+import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
+import { cloudRepo } from "@/lib/supabaseRepository";
 import {
   Category,
   LedgerBackup,
@@ -13,6 +23,8 @@ import {
   TransactionType,
 } from "@/types/ledger";
 
+export type SyncStatus = "local" | "syncing" | "synced" | "error";
+
 interface LedgerContextValue {
   ready: boolean;
   categories: Category[];
@@ -21,6 +33,17 @@ interface LedgerContextValue {
   theme: ThemeConfig;
   toast: string | null;
   showToast: (msg: string) => void;
+  // 云端状态与认证
+  isCloudConfigured: boolean;
+  user: User | null;
+  syncStatus: SyncStatus;
+  localBackupCount: number;
+  signIn: (email: string, password: string) => Promise<{ error?: string }>;
+  signUp: (email: string, password: string) => Promise<{ error?: string; needsEmailConfirm?: boolean }>;
+  signOut: () => Promise<void>;
+  refreshCloudData: () => Promise<void>;
+  uploadLocalToCloud: () => Promise<void>;
+  // 业务操作
   addTransaction: (input: {
     category_id: string;
     type: TransactionType;
@@ -56,17 +79,24 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
   const [themeId, setThemeId] = useState<ThemeId>("shark-yellow");
   const [toast, setToast] = useState<string | null>(null);
 
+  const [user, setUser] = useState<User | null>(null);
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>("local");
+  const [localBackupCount, setLocalBackupCount] = useState<number>(0);
+
+  const userRef = useRef<User | null>(null);
+  userRef.current = user;
+
   const showToast = useCallback((msg: string) => {
     setToast(msg);
   }, []);
 
   useEffect(() => {
     if (!toast) return;
-    const timer = setTimeout(() => setToast(null), 2000);
+    const timer = setTimeout(() => setToast(null), 2400);
     return () => clearTimeout(timer);
   }, [toast]);
 
-  useEffect(() => {
+  const loadLocalState = useCallback(() => {
     ledgerRepo.ensureInitialized();
     const cats = ledgerRepo.getCategories();
     const txs = ledgerRepo.getTransactions();
@@ -74,8 +104,79 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
     setCategories(cats);
     setTransactions(txs);
     setThemeId(savedTheme);
-    setReady(true);
+    setLocalBackupCount(txs.length);
+    setSyncStatus("local");
   }, []);
+
+  const syncFromCloud = useCallback(
+    async (targetUser: User, silent = false) => {
+      setSyncStatus("syncing");
+      try {
+        const { categories: cloudCats, transactions: cloudTxs } =
+          await cloudRepo.fetchAll(targetUser.id);
+
+        let finalCats = cloudCats;
+        if (finalCats.length === 0) {
+          // 首次登录的新账号：自动初始化默认分类
+          await cloudRepo.upsertCategories(targetUser.id, DEFAULT_CATEGORIES);
+          finalCats = DEFAULT_CATEGORIES;
+        }
+
+        setCategories(finalCats);
+        setTransactions(cloudTxs);
+        setSyncStatus("synced");
+        if (!silent) {
+          showToast("云端数据已同步");
+        }
+      } catch (err) {
+        console.error("Supabase sync error:", err);
+        setSyncStatus("error");
+        showToast("云端同步失败，请检查网络或数据库配置");
+      }
+    },
+    [showToast]
+  );
+
+  // 初始化本地数据 & 监听 Supabase Auth 会话
+  useEffect(() => {
+    loadLocalState();
+
+    const supabase = getSupabaseClient();
+    if (!supabase) {
+      setReady(true);
+      return;
+    }
+
+    let mounted = true;
+
+    supabase.auth.getSession().then(async ({ data }) => {
+      if (!mounted) return;
+      const currentUser = data.session?.user || null;
+      setUser(currentUser);
+      if (currentUser) {
+        await syncFromCloud(currentUser, true);
+      }
+      if (mounted) setReady(true);
+    });
+
+    const { data: authListener } = supabase.auth.onAuthStateChange(
+      async (_event, session) => {
+        if (!mounted) return;
+        const nextUser = session?.user || null;
+        setUser(nextUser);
+        if (nextUser) {
+          await syncFromCloud(nextUser, true);
+        } else {
+          loadLocalState();
+        }
+      }
+    );
+
+    return () => {
+      mounted = false;
+      authListener.subscription.unsubscribe();
+    };
+  }, [loadLocalState, syncFromCloud]);
 
   const theme = THEMES[themeId] || THEMES["shark-yellow"];
 
@@ -88,6 +189,94 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       metaTheme.setAttribute("content", theme.brand);
     }
   }, [theme]);
+
+  const runCloudTask = useCallback(
+    (task: (userId: string) => Promise<void>) => {
+      const current = userRef.current;
+      if (!current) return;
+      setSyncStatus("syncing");
+      task(current.id)
+        .then(() => setSyncStatus("synced"))
+        .catch((err) => {
+          console.error("Cloud write failed:", err);
+          setSyncStatus("error");
+          showToast("云端同步失败，请稍后重试");
+        });
+    },
+    [showToast]
+  );
+
+  const signIn = useCallback(
+    async (email: string, password: string): Promise<{ error?: string }> => {
+      const supabase = getSupabaseClient();
+      if (!supabase) return { error: "尚未配置 Supabase 环境变量" };
+      const { error } = await supabase.auth.signInWithPassword({
+        email: email.trim(),
+        password,
+      });
+      if (error) {
+        return { error: error.message };
+      }
+      showToast("登录成功，正在同步云端数据");
+      return {};
+    },
+    [showToast]
+  );
+
+  const signUp = useCallback(
+    async (
+      email: string,
+      password: string
+    ): Promise<{ error?: string; needsEmailConfirm?: boolean }> => {
+      const supabase = getSupabaseClient();
+      if (!supabase) return { error: "尚未配置 Supabase 环境变量" };
+      const { data, error } = await supabase.auth.signUp({
+        email: email.trim(),
+        password,
+      });
+      if (error) {
+        return { error: error.message };
+      }
+      if (!data.session) {
+        return { needsEmailConfirm: true };
+      }
+      showToast("注册成功，已开启云端同步");
+      return {};
+    },
+    [showToast]
+  );
+
+  const signOut = useCallback(async () => {
+    const supabase = getSupabaseClient();
+    if (!supabase) return;
+    await supabase.auth.signOut();
+    setUser(null);
+    loadLocalState();
+    showToast("已退出登录，切换回本地模式");
+  }, [loadLocalState, showToast]);
+
+  const refreshCloudData = useCallback(async () => {
+    if (!userRef.current) return;
+    await syncFromCloud(userRef.current, false);
+  }, [syncFromCloud]);
+
+  const uploadLocalToCloud = useCallback(async () => {
+    const current = userRef.current;
+    if (!current) return;
+    const localCats = ledgerRepo.getCategories();
+    const localTxs = ledgerRepo.getTransactions();
+    setSyncStatus("syncing");
+    try {
+      await cloudRepo.upsertCategories(current.id, localCats);
+      await cloudRepo.upsertTransactions(current.id, localTxs);
+      await syncFromCloud(current, true);
+      showToast(`已将本地 ${localTxs.length} 条记录合并至云端`);
+    } catch (err) {
+      console.error("Upload local failed:", err);
+      setSyncStatus("error");
+      showToast("上传本地数据失败");
+    }
+  }, [syncFromCloud, showToast]);
 
   const addTransaction = useCallback(
     (input: {
@@ -106,12 +295,16 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       };
       setTransactions((prev) => {
         const next = [tx, ...prev];
-        ledgerRepo.saveTransactions(next);
+        if (!userRef.current) {
+          ledgerRepo.saveTransactions(next);
+          setLocalBackupCount(next.length);
+        }
         return next;
       });
+      runCloudTask((uid) => cloudRepo.upsertTransactions(uid, [tx]));
       showToast("记账成功");
     },
-    [showToast]
+    [runCloudTask, showToast]
   );
 
   const updateTransaction = useCallback(
@@ -126,75 +319,121 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       }
     ) => {
       const now = new Date().toISOString();
+      let updatedTx: Transaction | null = null;
       setTransactions((prev) => {
-        const next = prev.map((tx) =>
-          tx.id === id ? { ...tx, ...input, updated_at: now } : tx
-        );
-        ledgerRepo.saveTransactions(next);
+        const next = prev.map((tx) => {
+          if (tx.id === id) {
+            updatedTx = { ...tx, ...input, updated_at: now };
+            return updatedTx;
+          }
+          return tx;
+        });
+        if (!userRef.current) {
+          ledgerRepo.saveTransactions(next);
+        }
         return next;
       });
+      if (updatedTx) {
+        const target = updatedTx;
+        runCloudTask((uid) => cloudRepo.upsertTransactions(uid, [target]));
+      }
       showToast("已更新记录");
     },
-    [showToast]
+    [runCloudTask, showToast]
   );
 
   const deleteTransaction = useCallback(
     (id: string) => {
       setTransactions((prev) => {
         const next = prev.filter((tx) => tx.id !== id);
-        ledgerRepo.saveTransactions(next);
+        if (!userRef.current) {
+          ledgerRepo.saveTransactions(next);
+          setLocalBackupCount(next.length);
+        }
         return next;
       });
+      runCloudTask((uid) => cloudRepo.deleteTransaction(uid, id));
       showToast("已删除记录");
     },
-    [showToast]
+    [runCloudTask, showToast]
   );
 
   const addCategory = useCallback(
     (input: { name: string; type: TransactionType; icon: string }) => {
       const now = new Date().toISOString();
+      let createdCat: Category | null = null;
       setCategories((prev) => {
         const sameType = prev.filter((c) => c.type === input.type);
         const maxOrder = sameType.reduce((m, c) => Math.max(m, c.sort_order), 0);
-        const created: Category = {
+        createdCat = {
           id: generateId("cat"),
           name: input.name.trim().slice(0, 6),
           type: input.type,
           icon: input.icon,
           sort_order: maxOrder + 1,
           is_default: false,
+          hidden: false,
           created_at: now,
         };
-        const next = [...prev, created];
-        ledgerRepo.saveCategories(next);
+        const next = [...prev, createdCat];
+        if (!userRef.current) {
+          ledgerRepo.saveCategories(next);
+        }
         return next;
       });
+      if (createdCat) {
+        const target = createdCat;
+        runCloudTask((uid) => cloudRepo.upsertCategories(uid, [target]));
+      }
       showToast("已添加分类");
     },
-    [showToast]
+    [runCloudTask, showToast]
   );
 
   const deleteCategory = useCallback(
     (id: string) => {
+      let canDelete = false;
       setCategories((prev) => {
-        const next = prev.filter((c) => c.id !== id || c.is_default);
-        ledgerRepo.saveCategories(next);
+        const target = prev.find((c) => c.id === id);
+        if (!target || target.is_default) return prev;
+        canDelete = true;
+        const next = prev.filter((c) => c.id !== id);
+        if (!userRef.current) {
+          ledgerRepo.saveCategories(next);
+        }
         return next;
       });
-      showToast("已删除分类");
+      if (canDelete) {
+        runCloudTask((uid) => cloudRepo.deleteCategory(uid, id));
+        showToast("已删除分类");
+      }
     },
-    [showToast]
+    [runCloudTask, showToast]
   );
 
-  const toggleCategoryVisibility = useCallback((id: string) => {
-    setCategories((prev) => {
-      const next = prev.map((c) =>
-        c.id === id ? { ...c, hidden: !c.hidden } : c
-      );
-      ledgerRepo.saveCategories(next);
-      return next;
-    });
-  }, []);
+  const toggleCategoryVisibility = useCallback(
+    (id: string) => {
+      let updatedCat: Category | null = null;
+      setCategories((prev) => {
+        const next = prev.map((c) => {
+          if (c.id === id) {
+            updatedCat = { ...c, hidden: !c.hidden };
+            return updatedCat;
+          }
+          return c;
+        });
+        if (!userRef.current) {
+          ledgerRepo.saveCategories(next);
+        }
+        return next;
+      });
+      if (updatedCat) {
+        const target = updatedCat;
+        runCloudTask((uid) => cloudRepo.upsertCategories(uid, [target]));
+      }
+    },
+    [runCloudTask]
+  );
 
   const setTheme = useCallback(
     (id: ThemeId) => {
@@ -215,43 +454,68 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
         const nextTxs = Array.isArray(backup.transactions) ? backup.transactions : [];
         setCategories(nextCats);
         setTransactions(nextTxs);
-        ledgerRepo.saveCategories(nextCats);
-        ledgerRepo.saveTransactions(nextTxs);
+        if (!userRef.current) {
+          ledgerRepo.saveCategories(nextCats);
+          ledgerRepo.saveTransactions(nextTxs);
+          setLocalBackupCount(nextTxs.length);
+        } else {
+          runCloudTask((uid) => cloudRepo.replaceAll(uid, nextCats, nextTxs));
+        }
         showToast(`已恢复 ${nextTxs.length} 条记录`);
       } else {
+        const addedCats: Category[] = [];
         setCategories((prev) => {
           const map = new Map(prev.map((c) => [c.id, c]));
           for (const c of backup.categories || []) {
-            if (!map.has(c.id)) map.set(c.id, c);
-          }
-          const merged = Array.from(map.values());
-          ledgerRepo.saveCategories(merged);
-          return merged;
-        });
-        setTransactions((prev) => {
-          const map = new Map(prev.map((t) => [t.id, t]));
-          let added = 0;
-          for (const t of backup.transactions || []) {
-            if (!map.has(t.id)) {
-              map.set(t.id, t);
-              added++;
+            if (!map.has(c.id)) {
+              map.set(c.id, c);
+              addedCats.push(c);
             }
           }
           const merged = Array.from(map.values());
-          ledgerRepo.saveTransactions(merged);
-          showToast(`已合并新增 ${added} 条记录`);
+          if (!userRef.current) {
+            ledgerRepo.saveCategories(merged);
+          }
           return merged;
         });
+
+        const addedTxs: Transaction[] = [];
+        setTransactions((prev) => {
+          const map = new Map(prev.map((t) => [t.id, t]));
+          for (const t of backup.transactions || []) {
+            if (!map.has(t.id)) {
+              map.set(t.id, t);
+              addedTxs.push(t);
+            }
+          }
+          const merged = Array.from(map.values());
+          if (!userRef.current) {
+            ledgerRepo.saveTransactions(merged);
+            setLocalBackupCount(merged.length);
+          }
+          return merged;
+        });
+
+        runCloudTask(async (uid) => {
+          if (addedCats.length > 0) await cloudRepo.upsertCategories(uid, addedCats);
+          if (addedTxs.length > 0) await cloudRepo.upsertTransactions(uid, addedTxs);
+        });
+        showToast(`已合并新增 ${addedTxs.length} 条记录`);
       }
     },
-    [showToast]
+    [runCloudTask, showToast]
   );
 
   const clearAllTransactions = useCallback(() => {
     setTransactions([]);
-    ledgerRepo.saveTransactions([]);
+    if (!userRef.current) {
+      ledgerRepo.saveTransactions([]);
+      setLocalBackupCount(0);
+    } else {
+      runCloudTask((uid) => cloudRepo.clearAllTransactions(uid));
+    }
     showToast("已清空所有账单记录");
-  }, [showToast]);
+  }, [runCloudTask, showToast]);
 
   return (
     <LedgerContext.Provider
@@ -263,6 +527,15 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
         theme,
         toast,
         showToast,
+        isCloudConfigured: isSupabaseConfigured,
+        user,
+        syncStatus,
+        localBackupCount,
+        signIn,
+        signUp,
+        signOut,
+        refreshCloudData,
+        uploadLocalToCloud,
         addTransaction,
         updateTransaction,
         deleteTransaction,
