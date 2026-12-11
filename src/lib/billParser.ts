@@ -19,6 +19,8 @@ export interface ParsedBillItem {
   category_id: string;
   /** 是否疑似已存在于现有账单中 */
   isDuplicate: boolean;
+  /** 状态提示标签（如“退款入账”、“全额退款”） */
+  statusTag?: string;
   /** 默认是否勾选导入 */
   selected: boolean;
 }
@@ -242,14 +244,8 @@ function buildFingerprint(
 
 function isIgnoredStatus(status: string): boolean {
   if (!status) return false;
-  const ignoreKeywords = [
-    "已全额退款",
-    "交易关闭",
-    "已关闭",
-    "已撤销",
-    "退款成功",
-    "失败",
-  ];
+  // 只过滤真正未发生资金流动的关闭/失败订单；所有退款记录均保留，确保收支冲平
+  const ignoreKeywords = ["交易关闭", "已关闭", "已撤销", "失败"];
   return ignoreKeywords.some((kw) => status.includes(kw));
 }
 
@@ -393,17 +389,36 @@ export function parseBillRows(
     if (!occurredOn) continue;
 
     const rawDir = idxDir >= 0 ? row[idxDir] || "" : "";
-    let txType: TransactionType | null = null;
-    if (rawDir.includes("支出")) txType = "expense";
-    else if (rawDir.includes("收入")) txType = "income";
-    else {
-      skippedNeutral++;
+    const rawCat = idxRawCat >= 0 ? row[idxRawCat] || "" : "";
+    const rawStatus = idxStatus >= 0 ? row[idxStatus] || "" : "";
+
+    if (isIgnoredStatus(rawStatus)) {
+      skippedRefundOrClosed++;
       continue;
     }
 
-    const rawStatus = idxStatus >= 0 ? row[idxStatus] || "" : "";
-    if (isIgnoredStatus(rawStatus)) {
-      skippedRefundOrClosed++;
+    let txType: TransactionType | null = null;
+    let statusTag: string | undefined;
+
+    if (rawDir.includes("支出")) {
+      txType = "expense";
+      if (rawStatus.includes("全额退款")) statusTag = "全额退款";
+      else if (rawStatus.includes("退款")) statusTag = "含退款";
+    } else if (rawDir.includes("收入")) {
+      txType = "income";
+      if (rawCat.includes("退款") || rawStatus.includes("退款")) {
+        statusTag = "退款入账";
+      }
+    } else if (
+      rawCat.includes("退款") ||
+      rawStatus.includes("退款成功") ||
+      rawStatus.includes("已退回")
+    ) {
+      // 微信/支付宝部分退款单在“收/支”列可能标为“/”或“不计收支”，自动识别为退款收入以冲平支出
+      txType = "income";
+      statusTag = "退款入账";
+    } else {
+      skippedNeutral++;
       continue;
     }
 
@@ -413,7 +428,6 @@ export function parseBillRows(
 
     const counterparty = idxCounterparty >= 0 ? row[idxCounterparty] || "" : "";
     const product = idxProduct >= 0 ? row[idxProduct] || "" : "";
-    const rawCat = idxRawCat >= 0 ? row[idxRawCat] || "" : "";
     const remark = idxRemark >= 0 ? row[idxRemark] || "" : "";
     const orderId = idxOrderId >= 0 ? (row[idxOrderId] || "").replace(/\t/g, "").trim() : "";
 
@@ -440,6 +454,7 @@ export function parseBillRows(
       rawCategory: rawCat || undefined,
       category_id: categoryId,
       isDuplicate,
+      statusTag,
       selected: !isDuplicate,
     });
   }

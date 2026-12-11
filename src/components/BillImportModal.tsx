@@ -92,7 +92,7 @@ export function BillImportModal({ open, onClose }: BillImportModalProps) {
     try {
       const result = await parseBillFile(file, categories, transactions);
       if (result.items.length === 0) {
-        setErrorMsg("未解析到可导入的收支记录（已自动跳过不计收支和已退款订单）");
+        setErrorMsg("未解析到可导入的收支记录（已自动跳过不计收支和交易关闭订单）");
         setParseResult(null);
         setItems([]);
       } else {
@@ -277,8 +277,8 @@ export function BillImportModal({ open, onClose }: BillImportModalProps) {
 
               {(parseResult.skippedNeutral > 0 || parseResult.skippedRefundOrClosed > 0) && (
                 <div className="text-[11px] text-gray-400">
-                  已自动过滤：不计收支 {parseResult.skippedNeutral} 笔、已退款/关闭{" "}
-                  {parseResult.skippedRefundOrClosed} 笔
+                  已自动过滤：不计收支 {parseResult.skippedNeutral} 笔、已关闭/失败{" "}
+                  {parseResult.skippedRefundOrClosed} 笔（退款记录已保留）
                 </div>
               )}
             </div>
@@ -321,6 +321,11 @@ export function BillImportModal({ open, onClose }: BillImportModalProps) {
                         <span className="text-xs font-medium text-gray-900 truncate">
                           {item.note || cat?.name || "其他"}
                         </span>
+                        {item.statusTag && (
+                          <span className="px-1.5 py-0.5 rounded bg-sky-100 text-sky-700 text-[10px] shrink-0">
+                            {item.statusTag}
+                          </span>
+                        )}
                         {item.isDuplicate && (
                           <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-700 text-[10px] shrink-0">
                             可能重复
