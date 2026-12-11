@@ -18,9 +18,9 @@ export function formatCents(cents: number, withThousands = true): string {
 export function parseYuanToCents(raw: string): number {
   const cleaned = raw.trim();
   if (!cleaned) return 0;
-  const match = cleaned.match(/^(-)?(\d+)(?:\.(\d{0,2}))?$/);
+  const match = cleaned.match(/^([+-])?(\d+)(?:\.(\d{0,2}))?$/);
   if (!match) return 0;
-  const sign = match[1] ? -1 : 1;
+  const sign = match[1] === "-" ? -1 : 1;
   const intPart = parseInt(match[2], 10);
   const fracRaw = match[3] || "";
   const fracPart = parseInt(fracRaw.padEnd(2, "0"), 10);

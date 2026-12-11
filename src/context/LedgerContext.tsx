@@ -95,6 +95,8 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
 
   const userRef = useRef<User | null>(null);
   userRef.current = user;
+  const categoriesRef = useRef<Category[]>(DEFAULT_CATEGORIES);
+  const transactionsRef = useRef<Transaction[]>([]);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -111,6 +113,8 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
     const cats = ledgerRepo.getCategories();
     const txs = ledgerRepo.getTransactions();
     const savedTheme = ledgerRepo.getTheme();
+    categoriesRef.current = cats;
+    transactionsRef.current = txs;
     setCategories(cats);
     setTransactions(txs);
     setThemeId(savedTheme);
@@ -138,6 +142,8 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
           finalCats = DEFAULT_CATEGORIES;
         }
 
+        categoriesRef.current = finalCats;
+        transactionsRef.current = cloudTxs;
         setCategories(finalCats);
         setTransactions(cloudTxs);
         // 同步缓存一份到本地，确保下次打开或弱网时也能秒开
@@ -322,14 +328,13 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
         created_at: now,
         updated_at: now,
       };
-      setTransactions((prev) => {
-        const next = [tx, ...prev];
-        if (!userRef.current) {
-          ledgerRepo.saveTransactions(next);
-          setLocalBackupCount(next.length);
-        }
-        return next;
-      });
+      const next = [tx, ...transactionsRef.current];
+      transactionsRef.current = next;
+      setTransactions(next);
+      ledgerRepo.saveTransactions(next);
+      if (!userRef.current) {
+        setLocalBackupCount(next.length);
+      }
       runCloudTask((uid) => cloudRepo.upsertTransactions(uid, [tx]));
       showToast("记账成功");
     },
@@ -360,18 +365,17 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
         updated_at: now,
       }));
 
-      setTransactions((prev) => {
-        const map = new Map(prev.map((t) => [t.id, t]));
-        for (const tx of created) {
-          map.set(tx.id, tx);
-        }
-        const next = Array.from(map.values());
-        if (!userRef.current) {
-          ledgerRepo.saveTransactions(next);
-          setLocalBackupCount(next.length);
-        }
-        return next;
-      });
+      const map = new Map(transactionsRef.current.map((t) => [t.id, t]));
+      for (const tx of created) {
+        map.set(tx.id, tx);
+      }
+      const next = Array.from(map.values());
+      transactionsRef.current = next;
+      setTransactions(next);
+      ledgerRepo.saveTransactions(next);
+      if (!userRef.current) {
+        setLocalBackupCount(next.length);
+      }
 
       // 分批 upsert 到云端（每批 200 条，避免单次请求体过大）
       runCloudTask(async (uid) => {
@@ -399,23 +403,21 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
     ) => {
       const now = new Date().toISOString();
       let updatedTx: Transaction | null = null;
-      setTransactions((prev) => {
-        const next = prev.map((tx) => {
-          if (tx.id === id) {
-            updatedTx = { ...tx, ...input, updated_at: now };
-            return updatedTx;
-          }
-          return tx;
-        });
-        if (!userRef.current) {
-          ledgerRepo.saveTransactions(next);
+      const next = transactionsRef.current.map((tx) => {
+        if (tx.id === id) {
+          updatedTx = { ...tx, ...input, updated_at: now };
+          return updatedTx;
         }
-        return next;
+        return tx;
       });
-      if (updatedTx) {
-        const target = updatedTx;
-        runCloudTask((uid) => cloudRepo.upsertTransactions(uid, [target]));
-      }
+
+      if (!updatedTx) return;
+      const target: Transaction = updatedTx;
+
+      transactionsRef.current = next;
+      setTransactions(next);
+      ledgerRepo.saveTransactions(next);
+      runCloudTask((uid) => cloudRepo.upsertTransactions(uid, [target]));
       showToast("已更新记录");
     },
     [runCloudTask, showToast]
@@ -423,14 +425,13 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
 
   const deleteTransaction = useCallback(
     (id: string) => {
-      setTransactions((prev) => {
-        const next = prev.filter((tx) => tx.id !== id);
-        if (!userRef.current) {
-          ledgerRepo.saveTransactions(next);
-          setLocalBackupCount(next.length);
-        }
-        return next;
-      });
+      const next = transactionsRef.current.filter((tx) => tx.id !== id);
+      transactionsRef.current = next;
+      setTransactions(next);
+      ledgerRepo.saveTransactions(next);
+      if (!userRef.current) {
+        setLocalBackupCount(next.length);
+      }
       runCloudTask((uid) => cloudRepo.deleteTransaction(uid, id));
       showToast("已删除记录");
     },
@@ -440,30 +441,23 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
   const addCategory = useCallback(
     (input: { name: string; type: TransactionType; icon: string }) => {
       const now = new Date().toISOString();
-      let createdCat: Category | null = null;
-      setCategories((prev) => {
-        const sameType = prev.filter((c) => c.type === input.type);
-        const maxOrder = sameType.reduce((m, c) => Math.max(m, c.sort_order), 0);
-        createdCat = {
-          id: generateId("cat"),
-          name: input.name.trim().slice(0, 6),
-          type: input.type,
-          icon: input.icon,
-          sort_order: maxOrder + 1,
-          is_default: false,
-          hidden: false,
-          created_at: now,
-        };
-        const next = [...prev, createdCat];
-        if (!userRef.current) {
-          ledgerRepo.saveCategories(next);
-        }
-        return next;
-      });
-      if (createdCat) {
-        const target = createdCat;
-        runCloudTask((uid) => cloudRepo.upsertCategories(uid, [target]));
-      }
+      const sameType = categoriesRef.current.filter((c) => c.type === input.type);
+      const maxOrder = sameType.reduce((m, c) => Math.max(m, c.sort_order), 0);
+      const createdCat: Category = {
+        id: generateId("cat"),
+        name: input.name.trim().slice(0, 6),
+        type: input.type,
+        icon: input.icon,
+        sort_order: maxOrder + 1,
+        is_default: false,
+        hidden: false,
+        created_at: now,
+      };
+      const next = [...categoriesRef.current, createdCat];
+      categoriesRef.current = next;
+      setCategories(next);
+      ledgerRepo.saveCategories(next);
+      runCloudTask((uid) => cloudRepo.upsertCategories(uid, [createdCat]));
       showToast("已添加分类");
     },
     [runCloudTask, showToast]
@@ -471,21 +465,14 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
 
   const deleteCategory = useCallback(
     (id: string) => {
-      let canDelete = false;
-      setCategories((prev) => {
-        const target = prev.find((c) => c.id === id);
-        if (!target || target.is_default) return prev;
-        canDelete = true;
-        const next = prev.filter((c) => c.id !== id);
-        if (!userRef.current) {
-          ledgerRepo.saveCategories(next);
-        }
-        return next;
-      });
-      if (canDelete) {
-        runCloudTask((uid) => cloudRepo.deleteCategory(uid, id));
-        showToast("已删除分类");
-      }
+      const target = categoriesRef.current.find((c) => c.id === id);
+      if (!target || target.is_default) return;
+      const next = categoriesRef.current.filter((c) => c.id !== id);
+      categoriesRef.current = next;
+      setCategories(next);
+      ledgerRepo.saveCategories(next);
+      runCloudTask((uid) => cloudRepo.deleteCategory(uid, id));
+      showToast("已删除分类");
     },
     [runCloudTask, showToast]
   );
@@ -493,23 +480,19 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
   const toggleCategoryVisibility = useCallback(
     (id: string) => {
       let updatedCat: Category | null = null;
-      setCategories((prev) => {
-        const next = prev.map((c) => {
-          if (c.id === id) {
-            updatedCat = { ...c, hidden: !c.hidden };
-            return updatedCat;
-          }
-          return c;
-        });
-        if (!userRef.current) {
-          ledgerRepo.saveCategories(next);
+      const next = categoriesRef.current.map((c) => {
+        if (c.id === id) {
+          updatedCat = { ...c, hidden: !c.hidden };
+          return updatedCat;
         }
-        return next;
+        return c;
       });
-      if (updatedCat) {
-        const target = updatedCat;
-        runCloudTask((uid) => cloudRepo.upsertCategories(uid, [target]));
-      }
+      if (!updatedCat) return;
+      const target: Category = updatedCat;
+      categoriesRef.current = next;
+      setCategories(next);
+      ledgerRepo.saveCategories(next);
+      runCloudTask((uid) => cloudRepo.upsertCategories(uid, [target]));
     },
     [runCloudTask]
   );
@@ -531,53 +514,56 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
             ? backup.categories
             : DEFAULT_CATEGORIES;
         const nextTxs = Array.isArray(backup.transactions) ? backup.transactions : [];
+        categoriesRef.current = nextCats;
+        transactionsRef.current = nextTxs;
         setCategories(nextCats);
         setTransactions(nextTxs);
+        ledgerRepo.saveCategories(nextCats);
+        ledgerRepo.saveTransactions(nextTxs);
         if (!userRef.current) {
-          ledgerRepo.saveCategories(nextCats);
-          ledgerRepo.saveTransactions(nextTxs);
           setLocalBackupCount(nextTxs.length);
         } else {
           runCloudTask((uid) => cloudRepo.replaceAll(uid, nextCats, nextTxs));
         }
         showToast(`已恢复 ${nextTxs.length} 条记录`);
       } else {
+        const catMap = new Map(categoriesRef.current.map((c) => [c.id, c]));
         const addedCats: Category[] = [];
-        setCategories((prev) => {
-          const map = new Map(prev.map((c) => [c.id, c]));
-          for (const c of backup.categories || []) {
-            if (!map.has(c.id)) {
-              map.set(c.id, c);
-              addedCats.push(c);
-            }
+        for (const c of backup.categories || []) {
+          if (!catMap.has(c.id)) {
+            catMap.set(c.id, c);
+            addedCats.push(c);
           }
-          const merged = Array.from(map.values());
-          if (!userRef.current) {
-            ledgerRepo.saveCategories(merged);
-          }
-          return merged;
-        });
+        }
+        const mergedCats = Array.from(catMap.values());
+        categoriesRef.current = mergedCats;
+        setCategories(mergedCats);
+        ledgerRepo.saveCategories(mergedCats);
 
+        const txMap = new Map(transactionsRef.current.map((t) => [t.id, t]));
         const addedTxs: Transaction[] = [];
-        setTransactions((prev) => {
-          const map = new Map(prev.map((t) => [t.id, t]));
-          for (const t of backup.transactions || []) {
-            if (!map.has(t.id)) {
-              map.set(t.id, t);
-              addedTxs.push(t);
-            }
+        for (const t of backup.transactions || []) {
+          if (!txMap.has(t.id)) {
+            txMap.set(t.id, t);
+            addedTxs.push(t);
           }
-          const merged = Array.from(map.values());
-          if (!userRef.current) {
-            ledgerRepo.saveTransactions(merged);
-            setLocalBackupCount(merged.length);
-          }
-          return merged;
-        });
+        }
+        const mergedTxs = Array.from(txMap.values());
+        transactionsRef.current = mergedTxs;
+        setTransactions(mergedTxs);
+        ledgerRepo.saveTransactions(mergedTxs);
+        if (!userRef.current) {
+          setLocalBackupCount(mergedTxs.length);
+        }
 
         runCloudTask(async (uid) => {
           if (addedCats.length > 0) await cloudRepo.upsertCategories(uid, addedCats);
-          if (addedTxs.length > 0) await cloudRepo.upsertTransactions(uid, addedTxs);
+          if (addedTxs.length > 0) {
+            const chunkSize = 200;
+            for (let i = 0; i < addedTxs.length; i += chunkSize) {
+              await cloudRepo.upsertTransactions(uid, addedTxs.slice(i, i + chunkSize));
+            }
+          }
         });
         showToast(`已合并新增 ${addedTxs.length} 条记录`);
       }
@@ -586,9 +572,10 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
   );
 
   const clearAllTransactions = useCallback(() => {
+    transactionsRef.current = [];
     setTransactions([]);
+    ledgerRepo.saveTransactions([]);
     if (!userRef.current) {
-      ledgerRepo.saveTransactions([]);
       setLocalBackupCount(0);
     } else {
       runCloudTask((uid) => cloudRepo.clearAllTransactions(uid));
