@@ -1,9 +1,9 @@
 "use client";
 
 import React from "react";
-import { BarChart3, ListOrdered, Plus, User } from "lucide-react";
+import { BarChart3, Compass, ListOrdered, Plus, User } from "lucide-react";
 
-export type MainTab = "details" | "charts" | "settings";
+export type MainTab = "details" | "charts" | "discover" | "settings";
 
 interface BottomNavProps {
   activeTab: MainTab;
@@ -18,7 +18,7 @@ export function BottomNav({
 }: BottomNavProps) {
   return (
     <nav className="shrink-0 bg-white border-t border-gray-100 pb-safe z-20">
-      <div className="h-14 grid grid-cols-4 items-center px-2 relative">
+      <div className="h-14 grid grid-cols-5 items-center px-1 relative">
         <button
           type="button"
           onClick={() => onTabChange("details")}
@@ -41,7 +41,7 @@ export function BottomNav({
           <span className="text-[11px]">图表</span>
         </button>
 
-        {/* 突出“记一笔”按钮 */}
+        {/* 居中对称“记一笔”按钮 */}
         <div className="flex flex-col items-center justify-center">
           <button
             type="button"
@@ -53,6 +53,17 @@ export function BottomNav({
           </button>
           <span className="text-[11px] text-gray-600 mt-0.5 font-medium">记账</span>
         </div>
+
+        <button
+          type="button"
+          onClick={() => onTabChange("discover")}
+          className={`flex flex-col items-center justify-center gap-0.5 py-1 transition-colors ${
+            activeTab === "discover" ? "text-gray-900 font-semibold" : "text-gray-400"
+          }`}
+        >
+          <Compass className="w-5 h-5" strokeWidth={activeTab === "discover" ? 2.4 : 1.8} />
+          <span className="text-[11px]">发现</span>
+        </button>
 
         <button
           type="button"

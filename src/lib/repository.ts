@@ -12,6 +12,7 @@ const STORAGE_KEYS = {
   CATEGORIES: "shark_ledger_categories_v1",
   TRANSACTIONS: "shark_ledger_transactions_v1",
   THEME: "shark_ledger_theme_v1",
+  BUDGET: "shark_ledger_budget_v1",
   INITIALIZED: "shark_ledger_initialized_v1",
 };
 
@@ -169,6 +170,21 @@ export class LocalLedgerRepository implements LedgerRepository {
   saveTheme(theme: ThemeId): void {
     if (!this.isBrowser()) return;
     window.localStorage.setItem(STORAGE_KEYS.THEME, theme);
+  }
+
+  getMonthlyBudget(): number {
+    if (!this.isBrowser()) return 0;
+    const raw = window.localStorage.getItem(STORAGE_KEYS.BUDGET);
+    const num = raw ? parseInt(raw, 10) : 0;
+    return Number.isFinite(num) && num >= 0 ? num : 0;
+  }
+
+  saveMonthlyBudget(budgetCents: number): void {
+    if (!this.isBrowser()) return;
+    window.localStorage.setItem(
+      STORAGE_KEYS.BUDGET,
+      String(Math.max(0, Math.round(budgetCents)))
+    );
   }
 }
 

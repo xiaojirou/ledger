@@ -34,6 +34,7 @@ export function QuickAddSheet({
   const [expr, setExpr] = useState<string>("0");
   const [note, setNote] = useState<string>("");
   const [occurredOn, setOccurredOn] = useState<string>(getTodayStr());
+  const [excludeFromBudget, setExcludeFromBudget] = useState<boolean>(false);
   const [showDatePicker, setShowDatePicker] = useState(false);
 
   const visibleCategories = useMemo(
@@ -52,6 +53,7 @@ export function QuickAddSheet({
       setExpr(centsToInputString(editingTx.amount_cents));
       setNote(editingTx.note || "");
       setOccurredOn(editingTx.occurred_on);
+      setExcludeFromBudget(Boolean(editingTx.exclude_from_budget));
     } else {
       setType("expense");
       const firstExp = categories
@@ -61,6 +63,7 @@ export function QuickAddSheet({
       setExpr("0");
       setNote("");
       setOccurredOn(getTodayStr());
+      setExcludeFromBudget(false);
     }
     setShowDatePicker(false);
   }, [open, editingTx, categories]);
@@ -165,6 +168,7 @@ export function QuickAddSheet({
       amount_cents: amountCents,
       note: note.trim().slice(0, 50),
       occurred_on: occurredOn,
+      exclude_from_budget: type === "expense" ? excludeFromBudget : false,
     };
 
     if (editingTx) {
@@ -323,7 +327,7 @@ export function QuickAddSheet({
           )}
 
           {/* 备注 + 实时金额显示条 */}
-          <div className="bg-gray-50 px-3 py-2 flex items-center justify-between gap-3 border-b border-gray-200">
+          <div className="bg-gray-50 px-3 py-2 flex items-center justify-between gap-2 border-b border-gray-200">
             <div className="flex items-center gap-1.5 flex-1 min-w-0">
               <span className="text-xs text-gray-400 shrink-0">备注:</span>
               <input
@@ -335,7 +339,20 @@ export function QuickAddSheet({
                 className="w-full bg-transparent text-sm text-gray-800 placeholder:text-gray-400 outline-none select-text"
               />
             </div>
-            <div className="text-right font-semibold text-2xl text-gray-900 tabular-nums shrink-0 max-w-[48%] truncate">
+            {type === "expense" && (
+              <button
+                type="button"
+                onClick={() => setExcludeFromBudget((v) => !v)}
+                className={`px-2 py-1 rounded-full text-[11px] font-medium shrink-0 transition-colors border ${
+                  excludeFromBudget
+                    ? "bg-amber-100 text-amber-800 border-amber-300"
+                    : "bg-white text-gray-500 border-gray-200"
+                }`}
+              >
+                {excludeFromBudget ? "不计预算" : "计入预算"}
+              </button>
+            )}
+            <div className="text-right font-semibold text-2xl text-gray-900 tabular-nums shrink-0 max-w-[42%] truncate">
               {expr}
             </div>
           </div>

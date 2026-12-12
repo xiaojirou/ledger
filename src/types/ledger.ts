@@ -20,6 +20,8 @@ export interface Transaction {
   note: string;
   /** 发生日期，格式 YYYY-MM-DD */
   occurred_on: string;
+  /** 是否不计入月度预算（如季度房租、大额一次性支出） */
+  exclude_from_budget?: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -48,4 +50,6 @@ export interface LedgerRepository {
   saveTransactions(transactions: Transaction[]): void;
   getTheme(): ThemeId;
   saveTheme(theme: ThemeId): void;
+  getMonthlyBudget(): number;
+  saveMonthlyBudget(budgetCents: number): void;
 }

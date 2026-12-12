@@ -31,6 +31,8 @@ interface LedgerContextValue {
   transactions: Transaction[];
   themeId: ThemeId;
   theme: ThemeConfig;
+  monthlyBudgetCents: number;
+  setMonthlyBudget: (budgetCents: number) => void;
   toast: string | null;
   showToast: (msg: string) => void;
   // 云端状态与认证
@@ -50,6 +52,7 @@ interface LedgerContextValue {
     amount_cents: number;
     note: string;
     occurred_on: string;
+    exclude_from_budget?: boolean;
   }) => void;
   batchAddTransactions: (
     items: Array<{
@@ -59,6 +62,7 @@ interface LedgerContextValue {
       amount_cents: number;
       note: string;
       occurred_on: string;
+      exclude_from_budget?: boolean;
     }>
   ) => void;
   updateTransaction: (
@@ -69,8 +73,10 @@ interface LedgerContextValue {
       amount_cents: number;
       note: string;
       occurred_on: string;
+      exclude_from_budget?: boolean;
     }
   ) => void;
+  toggleExcludeFromBudget: (id: string) => void;
   deleteTransaction: (id: string) => void;
   addCategory: (input: { name: string; type: TransactionType; icon: string }) => void;
   deleteCategory: (id: string) => void;
@@ -87,6 +93,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
   const [categories, setCategories] = useState<Category[]>(DEFAULT_CATEGORIES);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [themeId, setThemeId] = useState<ThemeId>("shark-yellow");
+  const [monthlyBudgetCents, setMonthlyBudgetCents] = useState<number>(0);
   const [toast, setToast] = useState<string | null>(null);
 
   const [user, setUser] = useState<User | null>(null);
@@ -113,11 +120,13 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
     const cats = ledgerRepo.getCategories();
     const txs = ledgerRepo.getTransactions();
     const savedTheme = ledgerRepo.getTheme();
+    const savedBudget = ledgerRepo.getMonthlyBudget();
     categoriesRef.current = cats;
     transactionsRef.current = txs;
     setCategories(cats);
     setTransactions(txs);
     setThemeId(savedTheme);
+    setMonthlyBudgetCents(savedBudget);
     setLocalBackupCount(txs.length);
     setSyncStatus("local");
   }, []);
@@ -149,6 +158,14 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
         // 同步缓存一份到本地，确保下次打开或弱网时也能秒开
         ledgerRepo.saveCategories(finalCats);
         ledgerRepo.saveTransactions(cloudTxs);
+
+        // 同步云端月度预算设置（若云端已有配置则覆盖本地）
+        const cloudBudget = await cloudRepo.fetchMonthlyBudget(targetUser.id);
+        if (cloudBudget !== null) {
+          setMonthlyBudgetCents(cloudBudget);
+          ledgerRepo.saveMonthlyBudget(cloudBudget);
+        }
+
         setSyncStatus("synced");
         if (!silent) {
           showToast("云端数据已同步");
@@ -320,11 +337,13 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       amount_cents: number;
       note: string;
       occurred_on: string;
+      exclude_from_budget?: boolean;
     }) => {
       const now = new Date().toISOString();
       const tx: Transaction = {
         id: generateId("tx"),
         ...input,
+        exclude_from_budget: Boolean(input.exclude_from_budget),
         created_at: now,
         updated_at: now,
       };
@@ -399,13 +418,19 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
         amount_cents: number;
         note: string;
         occurred_on: string;
+        exclude_from_budget?: boolean;
       }
     ) => {
       const now = new Date().toISOString();
       let updatedTx: Transaction | null = null;
       const next = transactionsRef.current.map((tx) => {
         if (tx.id === id) {
-          updatedTx = { ...tx, ...input, updated_at: now };
+          updatedTx = {
+            ...tx,
+            ...input,
+            exclude_from_budget: Boolean(input.exclude_from_budget),
+            updated_at: now,
+          };
           return updatedTx;
         }
         return tx;
@@ -421,6 +446,45 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       showToast("已更新记录");
     },
     [runCloudTask, showToast]
+  );
+
+  const toggleExcludeFromBudget = useCallback(
+    (id: string) => {
+      const now = new Date().toISOString();
+      let updatedTx: Transaction | null = null;
+      const next = transactionsRef.current.map((tx) => {
+        if (tx.id === id) {
+          updatedTx = {
+            ...tx,
+            exclude_from_budget: !tx.exclude_from_budget,
+            updated_at: now,
+          };
+          return updatedTx;
+        }
+        return tx;
+      });
+      if (!updatedTx) return;
+      const target: Transaction = updatedTx;
+      transactionsRef.current = next;
+      setTransactions(next);
+      ledgerRepo.saveTransactions(next);
+      runCloudTask((uid) => cloudRepo.upsertTransactions(uid, [target]));
+      showToast(target.exclude_from_budget ? "已设为不计入预算" : "已恢复计入预算");
+    },
+    [runCloudTask, showToast]
+  );
+
+  const setMonthlyBudget = useCallback(
+    (budgetCents: number) => {
+      const safe = Math.max(0, Math.round(budgetCents));
+      setMonthlyBudgetCents(safe);
+      ledgerRepo.saveMonthlyBudget(safe);
+      if (userRef.current) {
+        void cloudRepo.saveMonthlyBudget(userRef.current.id, safe);
+      }
+      showToast(safe > 0 ? "已更新月度预算" : "已关闭月度预算");
+    },
+    [showToast]
   );
 
   const deleteTransaction = useCallback(
@@ -591,6 +655,8 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
         transactions,
         themeId,
         theme,
+        monthlyBudgetCents,
+        setMonthlyBudget,
         toast,
         showToast,
         isCloudConfigured: isSupabaseConfigured,
@@ -605,6 +671,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
         addTransaction,
         batchAddTransactions,
         updateTransaction,
+        toggleExcludeFromBudget,
         deleteTransaction,
         addCategory,
         deleteCategory,

@@ -21,6 +21,7 @@ interface CloudTransactionRow {
   amount_cents: number;
   note: string;
   occurred_on: string;
+  exclude_from_budget?: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -60,6 +61,7 @@ function fromTransactionRow(row: CloudTransactionRow): Transaction {
     amount_cents: row.amount_cents,
     note: row.note || "",
     occurred_on: row.occurred_on,
+    exclude_from_budget: Boolean(row.exclude_from_budget),
     created_at: row.created_at,
     updated_at: row.updated_at,
   };
@@ -74,6 +76,7 @@ function toTransactionRow(userId: string, tx: Transaction): CloudTransactionRow 
     amount_cents: tx.amount_cents,
     note: tx.note || "",
     occurred_on: tx.occurred_on,
+    exclude_from_budget: Boolean(tx.exclude_from_budget),
     created_at: tx.created_at,
     updated_at: tx.updated_at,
   };
@@ -126,6 +129,40 @@ export const cloudRepo = {
     };
   },
 
+  async fetchMonthlyBudget(userId: string): Promise<number | null> {
+    const supabase = getSupabaseClient();
+    if (!supabase) return null;
+    const { data, error } = await supabase
+      .from("user_settings")
+      .select("monthly_budget_cents")
+      .eq("user_id", userId)
+      .maybeSingle();
+    if (error) {
+      // 尚未执行 V2.0 迁移脚本时静默降级为本地预算
+      return null;
+    }
+    return typeof data?.monthly_budget_cents === "number"
+      ? data.monthly_budget_cents
+      : null;
+  },
+
+  async saveMonthlyBudget(userId: string, budgetCents: number): Promise<void> {
+    const supabase = getSupabaseClient();
+    if (!supabase) return;
+    const { error } = await supabase.from("user_settings").upsert(
+      {
+        user_id: userId,
+        monthly_budget_cents: Math.max(0, Math.round(budgetCents)),
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: "user_id" }
+    );
+    if (error) {
+      // 若表尚未迁移，仅记录警告不中断使用
+      console.warn("Save cloud budget skipped (run migration_v2_budget.sql):", error.message);
+    }
+  },
+
   async upsertCategories(userId: string, categories: Category[]): Promise<void> {
     const supabase = getSupabaseClient();
     if (!supabase || categories.length === 0) return;
@@ -154,7 +191,18 @@ export const cloudRepo = {
     const { error } = await supabase
       .from("transactions")
       .upsert(rows, { onConflict: "user_id,id" });
-    if (error) throw error;
+    if (error) {
+      // 兼容尚未执行 migration_v2_budget.sql 的旧库：若报 exclude_from_budget 列不存在则去掉该列重试
+      if (error.message?.includes("exclude_from_budget")) {
+        const legacyRows = rows.map(({ exclude_from_budget: _omit, ...rest }) => rest);
+        const retry = await supabase
+          .from("transactions")
+          .upsert(legacyRows, { onConflict: "user_id,id" });
+        if (retry.error) throw retry.error;
+        return;
+      }
+      throw error;
+    }
   },
 
   async deleteTransaction(userId: string, id: string): Promise<void> {

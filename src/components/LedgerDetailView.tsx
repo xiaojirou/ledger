@@ -16,7 +16,7 @@ export function LedgerDetailView({
   onEditTransaction,
   onQuickAdd,
 }: LedgerDetailViewProps) {
-  const { categories, transactions, deleteTransaction } = useLedger();
+  const { categories, transactions, deleteTransaction, toggleExcludeFromBudget } = useLedger();
 
   const now = new Date();
   const [selectedYear, setSelectedYear] = useState(now.getFullYear());
@@ -183,8 +183,15 @@ export function LedgerDetailView({
                           <CategoryIcon name={iconName} className="w-5 h-5" strokeWidth={1.9} />
                         </div>
                         <div className="min-w-0">
-                          <div className="text-sm font-medium text-gray-900 truncate">
-                            {tx.note || catName}
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className="text-sm font-medium text-gray-900 truncate">
+                              {tx.note || catName}
+                            </span>
+                            {tx.type === "expense" && tx.exclude_from_budget && (
+                              <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 text-[10px] font-medium shrink-0">
+                                不计预算
+                              </span>
+                            )}
                           </div>
                           {tx.note && (
                             <div className="text-[11px] text-gray-400 mt-0.5">
@@ -333,6 +340,38 @@ export function LedgerDetailView({
                   {detailTx.note || "无"}
                 </span>
               </div>
+              {detailTx.type === "expense" && (
+                <div className="flex items-center justify-between pt-2 border-t border-gray-200/70">
+                  <div>
+                    <div className="text-gray-700 font-medium">不计入月度预算</div>
+                    <div className="text-[11px] text-gray-400">
+                      开启后该笔支出不扣减本月预算（如季度房租）
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={Boolean(detailTx.exclude_from_budget)}
+                    onClick={() => {
+                      toggleExcludeFromBudget(detailTx.id);
+                      setDetailTx((prev) =>
+                        prev
+                          ? { ...prev, exclude_from_budget: !prev.exclude_from_budget }
+                          : null
+                      );
+                    }}
+                    className={`w-11 h-6 rounded-full transition-colors p-0.5 shrink-0 ${
+                      detailTx.exclude_from_budget ? "bg-amber-500" : "bg-gray-300"
+                    }`}
+                  >
+                    <span
+                      className={`block w-5 h-5 rounded-full bg-white shadow transition-transform ${
+                        detailTx.exclude_from_budget ? "translate-x-5" : "translate-x-0"
+                      }`}
+                    />
+                  </button>
+                </div>
+              )}
             </div>
 
             {!confirmDelete ? (

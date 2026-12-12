@@ -3,6 +3,7 @@
 import React, { useState } from "react";
 import { BottomNav, MainTab } from "@/components/BottomNav";
 import { ChartsView } from "@/components/ChartsView";
+import { DiscoverView } from "@/components/DiscoverView";
 import { LedgerDetailView } from "@/components/LedgerDetailView";
 import { QuickAddSheet } from "@/components/QuickAddSheet";
 import { SettingsView } from "@/components/SettingsView";
@@ -50,6 +51,9 @@ export default function HomePage() {
             )}
             {activeTab === "charts" && (
               <ChartsView onEditTransaction={handleEditTx} />
+            )}
+            {activeTab === "discover" && (
+              <DiscoverView onEditTransaction={handleEditTx} />
             )}
             {activeTab === "settings" && (
               <SettingsView openCategoryModalTrigger={categoryModalTrigger} />

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   CartesianGrid,
   Line,
@@ -139,6 +139,14 @@ export function ChartsView({
   const [periodMode, setPeriodMode] = useState<PeriodMode>("month");
   const [selectedOffset, setSelectedOffset] = useState<number>(-1); // -1 表示选中最后一个（本周/本月/今年）
   const [drillCategoryId, setDrillCategoryId] = useState<string | null>(null);
+  const timelineRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const el = timelineRef.current;
+    if (el) {
+      el.scrollLeft = el.scrollWidth;
+    }
+  }, [periodMode]);
 
   const categoryMap = useMemo(
     () => new Map(categories.map((c) => [c.id, c])),
@@ -283,7 +291,10 @@ export function ChartsView({
         </div>
 
         {/* 时间轴横向滚动条 */}
-        <div className="bg-white/95 border-t border-black/5 px-2 py-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+        <div
+          ref={timelineRef}
+          className="bg-white/95 border-t border-black/5 px-2 py-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar"
+        >
           {periodOptions.map((opt, idx) => {
             const isActive = opt.key === activePeriod.key;
             return (

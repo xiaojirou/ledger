@@ -24,6 +24,7 @@ create table if not exists public.transactions (
   amount_cents integer not null check (amount_cents > 0),
   note text not null default '',
   occurred_on date not null,
+  exclude_from_budget boolean not null default false,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   primary key (user_id, id)
@@ -36,14 +37,23 @@ create index if not exists idx_transactions_user_date
 create index if not exists idx_categories_user_order
   on public.categories (user_id, type, sort_order asc);
 
+-- 2.5 用户设置表（月度预算等）
+create table if not exists public.user_settings (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  monthly_budget_cents integer not null default 0 check (monthly_budget_cents >= 0),
+  updated_at timestamptz not null default now()
+);
+
 -- 3. 授予 authenticated 登录角色对表的读写权限（防止 PostgreSQL 42501 权限不足）
 grant usage on schema public to authenticated;
 grant select, insert, update, delete on table public.categories to authenticated;
 grant select, insert, update, delete on table public.transactions to authenticated;
+grant select, insert, update, delete on table public.user_settings to authenticated;
 
 -- 4. 开启行级安全策略（RLS），确保每个用户只能读写自己的数据
 alter table public.categories enable row level security;
 alter table public.transactions enable row level security;
+alter table public.user_settings enable row level security;
 
 -- categories 策略
 drop policy if exists "Users can manage own categories" on public.categories;
@@ -58,6 +68,15 @@ create policy "Users can manage own categories"
 drop policy if exists "Users can manage own transactions" on public.transactions;
 create policy "Users can manage own transactions"
   on public.transactions
+  for all
+  to authenticated
+  using (auth.uid() = user_id)
+  with check (auth.uid() = user_id);
+
+-- user_settings 策略
+drop policy if exists "Users can manage own settings" on public.user_settings;
+create policy "Users can manage own settings"
+  on public.user_settings
   for all
   to authenticated
   using (auth.uid() = user_id)
