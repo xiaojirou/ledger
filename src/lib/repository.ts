@@ -116,6 +116,17 @@ export class LocalLedgerRepository implements LedgerRepository {
     return typeof window !== "undefined";
   }
 
+  private safeSetItem(key: string, value: string): boolean {
+    if (!this.isBrowser()) return false;
+    try {
+      window.localStorage.setItem(key, value);
+      return true;
+    } catch (err) {
+      console.warn(`localStorage.setItem(${key}) failed:`, err);
+      return false;
+    }
+  }
+
   ensureInitialized(): void {
     if (!this.isBrowser()) return;
     const initialized = window.localStorage.getItem(STORAGE_KEYS.INITIALIZED);
@@ -123,7 +134,7 @@ export class LocalLedgerRepository implements LedgerRepository {
       this.saveCategories(DEFAULT_CATEGORIES);
       this.saveTransactions(createSampleTransactions());
       this.saveTheme("shark-yellow");
-      window.localStorage.setItem(STORAGE_KEYS.INITIALIZED, "true");
+      this.safeSetItem(STORAGE_KEYS.INITIALIZED, "true");
     }
   }
 
@@ -140,8 +151,7 @@ export class LocalLedgerRepository implements LedgerRepository {
   }
 
   saveCategories(categories: Category[]): void {
-    if (!this.isBrowser()) return;
-    window.localStorage.setItem(STORAGE_KEYS.CATEGORIES, JSON.stringify(categories));
+    this.safeSetItem(STORAGE_KEYS.CATEGORIES, JSON.stringify(categories));
   }
 
   getTransactions(): Transaction[] {
@@ -157,8 +167,24 @@ export class LocalLedgerRepository implements LedgerRepository {
   }
 
   saveTransactions(transactions: Transaction[]): void {
-    if (!this.isBrowser()) return;
-    window.localStorage.setItem(STORAGE_KEYS.TRANSACTIONS, JSON.stringify(transactions));
+    const ok = this.safeSetItem(
+      STORAGE_KEYS.TRANSACTIONS,
+      JSON.stringify(transactions)
+    );
+    // 若本地存储接近 5MB 上限导致写入失败，自动降级为仅缓存最近 500 条
+    if (!ok && transactions.length > 500) {
+      this.saveTransactionsCache(transactions, 500);
+    }
+  }
+
+  /**
+   * 云端模式专用秒开缓存：仅缓存最近 maxItems 条账单，彻底避免 localStorage 5MB 配额溢出
+   */
+  saveTransactionsCache(transactions: Transaction[], maxItems = 500): void {
+    const recent = [...transactions]
+      .sort((a, b) => b.occurred_on.localeCompare(a.occurred_on))
+      .slice(0, maxItems);
+    this.safeSetItem(STORAGE_KEYS.TRANSACTIONS, JSON.stringify(recent));
   }
 
   getTheme(): ThemeId {
@@ -168,8 +194,7 @@ export class LocalLedgerRepository implements LedgerRepository {
   }
 
   saveTheme(theme: ThemeId): void {
-    if (!this.isBrowser()) return;
-    window.localStorage.setItem(STORAGE_KEYS.THEME, theme);
+    this.safeSetItem(STORAGE_KEYS.THEME, theme);
   }
 
   getMonthlyBudget(): number {
@@ -180,8 +205,7 @@ export class LocalLedgerRepository implements LedgerRepository {
   }
 
   saveMonthlyBudget(budgetCents: number): void {
-    if (!this.isBrowser()) return;
-    window.localStorage.setItem(
+    this.safeSetItem(
       STORAGE_KEYS.BUDGET,
       String(Math.max(0, Math.round(budgetCents)))
     );
