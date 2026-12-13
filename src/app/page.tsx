@@ -34,7 +34,7 @@ export default function HomePage() {
   };
 
   return (
-    <div className="h-[100dvh] w-full flex justify-center bg-gray-200/80 sm:py-4">
+    <div className="fixed inset-0 w-full flex justify-center bg-brand sm:bg-gray-200/80 sm:py-4">
       {/* 移动端主体容器：手机上全屏，电脑端居中呈现 430px iPhone 比例 */}
       <div className="w-full max-w-[430px] h-full bg-gray-50 flex flex-col relative overflow-hidden sm:rounded-[32px] sm:shadow-2xl sm:border sm:border-gray-300/70">
         {!ready ? (
@@ -78,9 +78,9 @@ export default function HomePage() {
           onOpenCategoryManager={handleOpenCategoryManager}
         />
 
-        {/* 顶部轻提示 Toast */}
+        {/* 顶部轻提示 Toast（避开灵动岛安全区） */}
         {toast && (
-          <div className="fixed top-14 left-1/2 -translate-x-1/2 z-[60] px-4 py-2 rounded-full bg-gray-900/90 text-white text-xs font-medium shadow-lg pointer-events-none">
+          <div className="fixed top-[calc(env(safe-area-inset-top,0px)+3.5rem)] left-1/2 -translate-x-1/2 z-[60] px-4 py-2 rounded-full bg-gray-900/90 text-white text-xs font-medium shadow-lg pointer-events-none">
             {toast}
           </div>
         )}
