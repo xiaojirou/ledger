@@ -37,6 +37,8 @@ export function DiscoverView({ onEditTransaction }: DiscoverViewProps) {
   const remainingDays = Math.max(1, daysInMonth - now.getDate() + 1);
 
   const [showAnnualModal, setShowAnnualModal] = useState(false);
+  const [billCardMode, setBillCardMode] = useState<"month" | "year">("month");
+  const [billModalTab, setBillModalTab] = useState<"monthly" | "yearly">("monthly");
   const [annualYear, setAnnualYear] = useState(currentYear);
   const [showBudgetModal, setShowBudgetModal] = useState(false);
   const [budgetInput, setBudgetInput] = useState("");
@@ -125,6 +127,49 @@ export function DiscoverView({ onEditTransaction }: DiscoverViewProps) {
     };
   }, [transactions, annualYear]);
 
+  // 历年账单总表（用于“年账单”Tab 与发现页卡片年视图）
+  const allYearsStats = useMemo(() => {
+    const yearMap = new Map<number, { year: number; income: number; expense: number }>();
+    yearMap.set(currentYear, { year: currentYear, income: 0, expense: 0 });
+
+    let totalIncome = 0;
+    let totalExpense = 0;
+
+    for (const tx of transactions) {
+      const y = parseInt(tx.occurred_on.slice(0, 4), 10);
+      if (!Number.isFinite(y)) continue;
+      let entry = yearMap.get(y);
+      if (!entry) {
+        entry = { year: y, income: 0, expense: 0 };
+        yearMap.set(y, entry);
+      }
+      if (tx.type === "income") {
+        entry.income += tx.amount_cents;
+        totalIncome += tx.amount_cents;
+      } else {
+        entry.expense += tx.amount_cents;
+        totalExpense += tx.amount_cents;
+      }
+    }
+
+    const years = Array.from(yearMap.values()).sort((a, b) => b.year - a.year);
+    const currentYearEntry = yearMap.get(currentYear) || {
+      year: currentYear,
+      income: 0,
+      expense: 0,
+    };
+
+    return {
+      totalIncome,
+      totalExpense,
+      totalBalance: totalIncome - totalExpense,
+      currentYearIncome: currentYearEntry.income,
+      currentYearExpense: currentYearEntry.expense,
+      currentYearBalance: currentYearEntry.income - currentYearEntry.expense,
+      years,
+    };
+  }, [transactions, currentYear]);
+
   // 全局搜索结果
   const searchResults = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -202,55 +247,117 @@ export function DiscoverView({ onEditTransaction }: DiscoverViewProps) {
 
       {/* 主体卡片流 */}
       <main className="flex-1 overflow-y-auto px-3 py-3 space-y-3">
-        {/* 1. 本月账单总览卡 + 年度账单入口 */}
+        {/* 1. 账单总览卡（支持月/年切换 + 完整月账单/年账单弹窗） */}
         <section className="bg-white rounded-2xl p-4 shadow-sm border border-gray-100">
           <div className="flex items-center justify-between mb-3">
-            <span className="text-sm font-bold text-gray-900">账单</span>
+            <div className="flex items-center gap-2">
+              <span className="text-sm font-bold text-gray-900">账单</span>
+              <div className="inline-flex bg-gray-100 p-0.5 rounded-lg text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setBillCardMode("month")}
+                  className={`px-2 py-0.5 rounded-md transition-colors ${
+                    billCardMode === "month"
+                      ? "bg-white text-gray-900 font-semibold shadow-sm"
+                      : "text-gray-500"
+                  }`}
+                >
+                  月
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBillCardMode("year")}
+                  className={`px-2 py-0.5 rounded-md transition-colors ${
+                    billCardMode === "year"
+                      ? "bg-white text-gray-900 font-semibold shadow-sm"
+                      : "text-gray-500"
+                  }`}
+                >
+                  年
+                </button>
+              </div>
+            </div>
             <button
               type="button"
               onClick={() => {
                 setAnnualYear(currentYear);
+                setBillModalTab(billCardMode === "year" ? "yearly" : "monthly");
                 setShowAnnualModal(true);
               }}
               className="inline-flex items-center gap-0.5 text-xs text-gray-500 active:text-gray-900"
             >
-              <span>年度账单</span>
+              <span>{billCardMode === "year" ? "历年账单" : "月/年账单"}</span>
               <ChevronRight className="w-3.5 h-3.5" />
             </button>
           </div>
 
-          <div className="grid grid-cols-12 items-center">
+          <button
+            type="button"
+            onClick={() => {
+              setAnnualYear(currentYear);
+              setBillModalTab(billCardMode === "year" ? "yearly" : "monthly");
+              setShowAnnualModal(true);
+            }}
+            className="w-full grid grid-cols-12 items-center text-left active:opacity-75 transition-opacity"
+          >
             <div className="col-span-3 border-r border-gray-100 pr-2">
-              <div className="text-2xl font-bold text-gray-900 tabular-nums leading-none">
-                {String(currentMonth).padStart(2, "0")}
-                <span className="text-xs font-normal text-gray-500 ml-0.5">月</span>
-              </div>
-              <div className="text-[11px] text-gray-400 mt-1">{currentYear}</div>
+              {billCardMode === "month" ? (
+                <>
+                  <div className="text-2xl font-bold text-gray-900 tabular-nums leading-none">
+                    {String(currentMonth).padStart(2, "0")}
+                    <span className="text-xs font-normal text-gray-500 ml-0.5">月</span>
+                  </div>
+                  <div className="text-[11px] text-gray-400 mt-1">{currentYear}</div>
+                </>
+              ) : (
+                <>
+                  <div className="text-lg font-bold text-gray-900 tabular-nums leading-tight">
+                    {currentYear}
+                  </div>
+                  <div className="text-[11px] text-gray-400 mt-0.5">全年</div>
+                </>
+              )}
             </div>
             <div className="col-span-3 pl-3">
               <div className="text-[11px] text-gray-400">收入</div>
               <div className="text-sm font-semibold text-gray-900 tabular-nums mt-0.5 truncate">
-                {formatCents(monthStats.totalIncome)}
+                {formatCents(
+                  billCardMode === "month"
+                    ? monthStats.totalIncome
+                    : allYearsStats.currentYearIncome
+                )}
               </div>
             </div>
             <div className="col-span-3">
               <div className="text-[11px] text-gray-400">支出</div>
               <div className="text-sm font-semibold text-gray-900 tabular-nums mt-0.5 truncate">
-                {formatCents(monthStats.totalExpense)}
+                {formatCents(
+                  billCardMode === "month"
+                    ? monthStats.totalExpense
+                    : allYearsStats.currentYearExpense
+                )}
               </div>
             </div>
             <div className="col-span-3">
               <div className="text-[11px] text-gray-400">结余</div>
-              <div
-                className={`text-sm font-semibold tabular-nums mt-0.5 truncate ${
-                  monthStats.balance < 0 ? "text-red-500" : "text-gray-900"
-                }`}
-              >
-                {monthStats.balance < 0 ? "-" : ""}
-                {formatCents(Math.abs(monthStats.balance))}
-              </div>
+              {(() => {
+                const bal =
+                  billCardMode === "month"
+                    ? monthStats.balance
+                    : allYearsStats.currentYearBalance;
+                return (
+                  <div
+                    className={`text-sm font-semibold tabular-nums mt-0.5 truncate ${
+                      bal < 0 ? "text-red-500" : "text-gray-900"
+                    }`}
+                  >
+                    {bal < 0 ? "-" : ""}
+                    {formatCents(Math.abs(bal))}
+                  </div>
+                );
+              })()}
             </div>
-          </div>
+          </button>
         </section>
 
         {/* 2. 本月预算卡 */}
@@ -534,33 +641,42 @@ export function DiscoverView({ onEditTransaction }: DiscoverViewProps) {
         </section>
       </main>
 
-      {/* 年度账单弹窗 */}
+      {/* 完整账单弹窗（仿鲨鱼记账：支持 月账单 / 年账单 切换） */}
       {showAnnualModal && (
         <div
           className="fixed inset-0 z-40 flex items-end justify-center bg-black/40"
           onClick={() => setShowAnnualModal(false)}
         >
           <div
-            className="w-full max-w-[430px] h-[82vh] bg-white rounded-t-2xl flex flex-col pb-safe overflow-hidden"
+            className="w-full max-w-[430px] h-[84vh] bg-white rounded-t-2xl flex flex-col pb-safe overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="bg-brand text-brand-text px-4 pt-4 pb-5 shrink-0">
+              {/* 顶部：月账单 / 年账单 切换 + 关闭 */}
               <div className="flex items-center justify-between mb-4">
-                <div className="flex items-center gap-2">
+                <div className="w-7" />
+                <div className="inline-flex border border-current/25 rounded-lg overflow-hidden text-xs font-medium">
                   <button
                     type="button"
-                    onClick={() => setAnnualYear((y) => y - 1)}
-                    className="p-1 rounded-full bg-black/10 active:bg-black/20"
+                    onClick={() => setBillModalTab("monthly")}
+                    className={`px-4 py-1.5 transition-colors ${
+                      billModalTab === "monthly"
+                        ? "bg-black/80 text-white"
+                        : "bg-transparent opacity-80"
+                    }`}
                   >
-                    <ChevronLeft className="w-4 h-4" />
+                    月账单
                   </button>
-                  <span className="font-bold text-base tabular-nums">{annualYear}年账单</span>
                   <button
                     type="button"
-                    onClick={() => setAnnualYear((y) => y + 1)}
-                    className="p-1 rounded-full bg-black/10 active:bg-black/20"
+                    onClick={() => setBillModalTab("yearly")}
+                    className={`px-4 py-1.5 transition-colors ${
+                      billModalTab === "yearly"
+                        ? "bg-black/80 text-white"
+                        : "bg-transparent opacity-80"
+                    }`}
                   >
-                    <ChevronRight className="w-4 h-4" />
+                    年账单
                   </button>
                 </div>
                 <button
@@ -572,60 +688,152 @@ export function DiscoverView({ onEditTransaction }: DiscoverViewProps) {
                 </button>
               </div>
 
-              <div className="text-center mb-3">
-                <div className="text-xs opacity-75">年度结余</div>
-                <div className="text-2xl font-bold tabular-nums mt-0.5">
-                  {annualStats.yearBalance < 0 ? "-" : ""}¥
-                  {formatCents(Math.abs(annualStats.yearBalance))}
-                </div>
-              </div>
+              {billModalTab === "monthly" ? (
+                <>
+                  <div className="flex items-center justify-center gap-3 mb-3">
+                    <button
+                      type="button"
+                      onClick={() => setAnnualYear((y) => y - 1)}
+                      className="p-1 rounded-full bg-black/10 active:bg-black/20"
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                    </button>
+                    <span className="font-bold text-sm tabular-nums">{annualYear}年</span>
+                    <button
+                      type="button"
+                      onClick={() => setAnnualYear((y) => y + 1)}
+                      className="p-1 rounded-full bg-black/10 active:bg-black/20"
+                    >
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
+                  </div>
 
-              <div className="grid grid-cols-2 bg-white/25 rounded-xl py-2.5 text-center">
-                <div className="border-r border-black/10">
-                  <div className="text-[11px] opacity-75">年收入</div>
-                  <div className="text-sm font-bold tabular-nums mt-0.5">
-                    ¥{formatCents(annualStats.yearIncome)}
+                  <div className="text-center mb-3">
+                    <div className="text-xs opacity-75">{annualYear}年结余</div>
+                    <div className="text-2xl font-bold tabular-nums mt-0.5">
+                      {annualStats.yearBalance < 0 ? "-" : ""}¥
+                      {formatCents(Math.abs(annualStats.yearBalance))}
+                    </div>
                   </div>
-                </div>
-                <div>
-                  <div className="text-[11px] opacity-75">年支出</div>
-                  <div className="text-sm font-bold tabular-nums mt-0.5">
-                    ¥{formatCents(annualStats.yearExpense)}
+
+                  <div className="grid grid-cols-2 bg-white/25 rounded-xl py-2.5 text-center">
+                    <div className="border-r border-black/10">
+                      <div className="text-[11px] opacity-75">年收入</div>
+                      <div className="text-sm font-bold tabular-nums mt-0.5">
+                        ¥{formatCents(annualStats.yearIncome)}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[11px] opacity-75">年支出</div>
+                      <div className="text-sm font-bold tabular-nums mt-0.5">
+                        ¥{formatCents(annualStats.yearExpense)}
+                      </div>
+                    </div>
                   </div>
-                </div>
-              </div>
+                </>
+              ) : (
+                <>
+                  <div className="text-center mb-3">
+                    <div className="text-xs opacity-75">
+                      累计总结余（共 {allYearsStats.years.length} 年）
+                    </div>
+                    <div className="text-2xl font-bold tabular-nums mt-0.5">
+                      {allYearsStats.totalBalance < 0 ? "-" : ""}¥
+                      {formatCents(Math.abs(allYearsStats.totalBalance))}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 bg-white/25 rounded-xl py-2.5 text-center">
+                    <div className="border-r border-black/10">
+                      <div className="text-[11px] opacity-75">累计总收入</div>
+                      <div className="text-sm font-bold tabular-nums mt-0.5">
+                        ¥{formatCents(allYearsStats.totalIncome)}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[11px] opacity-75">累计总支出</div>
+                      <div className="text-sm font-bold tabular-nums mt-0.5">
+                        ¥{formatCents(allYearsStats.totalExpense)}
+                      </div>
+                    </div>
+                  </div>
+                </>
+              )}
             </div>
 
-            {/* 逐月表头 */}
+            {/* 表头 */}
             <div className="grid grid-cols-4 px-4 py-2.5 bg-gray-50 border-b border-gray-100 text-[11px] font-medium text-gray-500 text-right shrink-0">
-              <span className="text-left">月份</span>
+              <span className="text-left">
+                {billModalTab === "monthly" ? "月份" : "年份"}
+              </span>
               <span>收入</span>
               <span>支出</span>
               <span>结余</span>
             </div>
 
-            <div className="flex-1 overflow-y-auto divide-y divide-gray-50 px-4">
-              {annualStats.months.map((row) => {
-                const bal = row.income - row.expense;
-                const isEmpty = row.income === 0 && row.expense === 0;
-                return (
-                  <div
-                    key={row.month}
-                    className={`grid grid-cols-4 py-3 text-xs tabular-nums text-right ${
-                      isEmpty ? "text-gray-300" : "text-gray-800"
-                    }`}
-                  >
-                    <span className="text-left font-medium">{row.month}月</span>
-                    <span>{formatCents(row.income)}</span>
-                    <span>{formatCents(row.expense)}</span>
-                    <span className={!isEmpty && bal < 0 ? "text-red-500 font-medium" : "font-medium"}>
-                      {bal < 0 ? "-" : ""}
-                      {formatCents(Math.abs(bal))}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
+            {billModalTab === "monthly" ? (
+              <div className="flex-1 overflow-y-auto divide-y divide-gray-50 px-4">
+                {annualStats.months.map((row) => {
+                  const bal = row.income - row.expense;
+                  const isEmpty = row.income === 0 && row.expense === 0;
+                  return (
+                    <div
+                      key={row.month}
+                      className={`grid grid-cols-4 py-3 text-xs tabular-nums text-right ${
+                        isEmpty ? "text-gray-300" : "text-gray-800"
+                      }`}
+                    >
+                      <span className="text-left font-medium">{row.month}月</span>
+                      <span>{formatCents(row.income)}</span>
+                      <span>{formatCents(row.expense)}</span>
+                      <span
+                        className={
+                          !isEmpty && bal < 0 ? "text-red-500 font-medium" : "font-medium"
+                        }
+                      >
+                        {bal < 0 ? "-" : ""}
+                        {formatCents(Math.abs(bal))}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="flex-1 overflow-y-auto divide-y divide-gray-50 px-4">
+                {allYearsStats.years.map((row) => {
+                  const bal = row.income - row.expense;
+                  const isEmpty = row.income === 0 && row.expense === 0;
+                  return (
+                    <button
+                      key={row.year}
+                      type="button"
+                      onClick={() => {
+                        setAnnualYear(row.year);
+                        setBillModalTab("monthly");
+                      }}
+                      className={`w-full grid grid-cols-4 py-3.5 text-xs tabular-nums text-right active:bg-gray-50 transition-colors ${
+                        isEmpty ? "text-gray-300" : "text-gray-800"
+                      }`}
+                    >
+                      <span className="text-left font-semibold inline-flex items-center gap-0.5">
+                        {row.year}年
+                        <ChevronRight className="w-3 h-3 text-gray-300" />
+                      </span>
+                      <span>{formatCents(row.income)}</span>
+                      <span>{formatCents(row.expense)}</span>
+                      <span
+                        className={
+                          !isEmpty && bal < 0 ? "text-red-500 font-medium" : "font-medium"
+                        }
+                      >
+                        {bal < 0 ? "-" : ""}
+                        {formatCents(Math.abs(bal))}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </div>
       )}
