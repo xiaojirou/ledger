@@ -6,7 +6,6 @@ import {
   ChevronRight,
   Cloud,
   CloudOff,
-  CloudUpload,
   Download,
   Eye,
   EyeOff,
@@ -54,10 +53,8 @@ export function SettingsView({ openCategoryModalTrigger = 0 }: SettingsViewProps
     isCloudConfigured,
     user,
     syncStatus,
-    localBackupCount,
     signOut,
     refreshCloudData,
-    uploadLocalToCloud,
   } = useLedger();
 
   const [showAuthModal, setShowAuthModal] = useState(false);
@@ -248,14 +245,6 @@ export function SettingsView({ openCategoryModalTrigger = 0 }: SettingsViewProps
                 subtitle={`当前账号：${user.email}`}
                 onClick={refreshCloudData}
               />
-              {localBackupCount > 0 && (
-                <SettingRow
-                  icon={<CloudUpload className="w-4 h-4 text-blue-500" />}
-                  title="上传本地记录到云端"
-                  subtitle={`检测到本地有 ${localBackupCount} 条记录，点击合并上传`}
-                  onClick={uploadLocalToCloud}
-                />
-              )}
               <SettingRow
                 icon={<LogOut className="w-4 h-4 text-gray-500" />}
                 title="退出云端登录"
