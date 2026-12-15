@@ -311,12 +311,14 @@ export function SettingsView({ openCategoryModalTrigger = 0 }: SettingsViewProps
             subtitle="Safari 全屏安装指引"
             onClick={() => setShowIosGuide(true)}
           />
-          <SettingRow
-            icon={<Trash2 className="w-4 h-4 text-red-500" />}
-            title="清空所有账单记录"
-            subtitle="清除示例数据或重置账本"
-            onClick={() => setConfirmClear(true)}
-          />
+          {!user && (
+            <SettingRow
+              icon={<Trash2 className="w-4 h-4 text-red-500" />}
+              title="清空所有账单记录"
+              subtitle="清除本地示例数据或重置账本"
+              onClick={() => setConfirmClear(true)}
+            />
+          )}
         </section>
       </main>
 
@@ -591,8 +593,8 @@ export function SettingsView({ openCategoryModalTrigger = 0 }: SettingsViewProps
         </div>
       )}
 
-      {/* 清空数据二次确认 */}
-      {confirmClear && (
+      {/* 清空数据二次确认（仅未登录本地模式可用） */}
+      {confirmClear && !user && (
         <div
           className="fixed inset-0 z-40 flex items-end justify-center bg-black/40"
           onClick={() => setConfirmClear(false)}
