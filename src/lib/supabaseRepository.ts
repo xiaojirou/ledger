@@ -90,42 +90,101 @@ export const cloudRepo = {
     const supabase = getSupabaseClient();
     if (!supabase) throw new Error("Supabase 未配置");
 
-    const catRes = await supabase
-      .from("categories")
-      .select("*")
-      .eq("user_id", userId)
-      .order("sort_order", { ascending: true });
-
-    if (catRes.error) throw catRes.error;
-
-    // 分页循环拉取全部账单，绕过 Supabase(PostgREST) 单次默认 1000 行的限制
-    const pageSize = 1000;
-    const allTxRows: CloudTransactionRow[] = [];
-    let from = 0;
-
-    while (true) {
-      const txRes = await supabase
-        .from("transactions")
+    // 1. 并行获取分类列表 + 账单总行数
+    const [catRes, countRes] = await Promise.all([
+      supabase
+        .from("categories")
         .select("*")
         .eq("user_id", userId)
-        .order("occurred_on", { ascending: false })
-        .order("created_at", { ascending: false })
-        .order("id", { ascending: true })
-        .range(from, from + pageSize - 1);
+        .order("sort_order", { ascending: true }),
+      supabase
+        .from("transactions")
+        .select("id", { count: "exact", head: true })
+        .eq("user_id", userId),
+    ]);
 
-      if (txRes.error) throw txRes.error;
-      const batch = (txRes.data || []) as CloudTransactionRow[];
-      allTxRows.push(...batch);
+    if (catRes.error) throw catRes.error;
+    if (countRes.error) throw countRes.error;
 
-      if (batch.length < pageSize) {
-        break;
+    const totalCount = countRes.count || 0;
+    const pageSize = 1000;
+    const allTxRows: CloudTransactionRow[] = [];
+
+    if (totalCount > 0) {
+      // 2. 一次性并发拉取所有分页，把多次串行 RTT 压缩为 1 次并发往返
+      const totalPages = Math.ceil(totalCount / pageSize);
+      const pagePromises = Array.from({ length: totalPages }, (_, pageIdx) => {
+        const from = pageIdx * pageSize;
+        const to = from + pageSize - 1;
+        return supabase
+          .from("transactions")
+          .select("*")
+          .eq("user_id", userId)
+          .order("occurred_on", { ascending: false })
+          .order("created_at", { ascending: false })
+          .order("id", { ascending: true })
+          .range(from, to);
+      });
+
+      const pageResults = await Promise.all(pagePromises);
+      for (const res of pageResults) {
+        if (res.error) throw res.error;
+        if (res.data) {
+          allTxRows.push(...(res.data as CloudTransactionRow[]));
+        }
       }
-      from += pageSize;
     }
 
     return {
       categories: ((catRes.data || []) as CloudCategoryRow[]).map(fromCategoryRow),
       transactions: allTxRows.map(fromTransactionRow),
+    };
+  },
+
+  /**
+   * 极速增量校验：仅查云端总笔数 + 自上次同步后有更新的记录
+   * 如果云端总笔数与本地一致，仅需拉取极少量变更记录（约 200ms 完成同步）
+   */
+  async fetchDeltaCheck(
+    userId: string,
+    sinceIso: string
+  ): Promise<{
+    totalCount: number;
+    updatedTransactions: Transaction[];
+    categories: Category[];
+  }> {
+    const supabase = getSupabaseClient();
+    if (!supabase) throw new Error("Supabase 未配置");
+
+    const [catRes, countRes, deltaRes] = await Promise.all([
+      supabase
+        .from("categories")
+        .select("*")
+        .eq("user_id", userId)
+        .order("sort_order", { ascending: true }),
+      supabase
+        .from("transactions")
+        .select("id", { count: "exact", head: true })
+        .eq("user_id", userId),
+      supabase
+        .from("transactions")
+        .select("*")
+        .eq("user_id", userId)
+        .gt("updated_at", sinceIso)
+        .order("updated_at", { ascending: false })
+        .limit(500),
+    ]);
+
+    if (catRes.error) throw catRes.error;
+    if (countRes.error) throw countRes.error;
+    if (deltaRes.error) throw deltaRes.error;
+
+    return {
+      totalCount: countRes.count || 0,
+      updatedTransactions: ((deltaRes.data || []) as CloudTransactionRow[]).map(
+        fromTransactionRow
+      ),
+      categories: ((catRes.data || []) as CloudCategoryRow[]).map(fromCategoryRow),
     };
   },
 

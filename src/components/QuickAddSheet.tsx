@@ -227,8 +227,8 @@ export function QuickAddSheet({
         </header>
 
         {/* 分类网格区 */}
-        <div className="flex-1 overflow-y-auto px-4 py-5">
-          <div className="grid grid-cols-4 gap-y-5 gap-x-2">
+        <div className="flex-1 overflow-y-auto px-4 py-4">
+          <div className="grid grid-cols-4 gap-y-4 gap-x-2">
             {visibleCategories.map((cat) => {
               const selected = cat.id === selectedCategoryId;
               return (
@@ -326,8 +326,8 @@ export function QuickAddSheet({
             </div>
           )}
 
-          {/* 备注 + 实时金额显示条 */}
-          <div className="bg-gray-50 px-3 py-2 flex items-center justify-between gap-2 border-b border-gray-200">
+          {/* 备注 + 实时金额显示条（加大高度与字号，输入更清晰） */}
+          <div className="bg-gray-50 px-3.5 py-3 flex items-center justify-between gap-2 border-b border-gray-200">
             <div className="flex items-center gap-1.5 flex-1 min-w-0">
               <span className="text-xs text-gray-400 shrink-0">备注:</span>
               <input
@@ -336,14 +336,14 @@ export function QuickAddSheet({
                 onChange={(e) => setNote(e.target.value)}
                 placeholder="点击写备注..."
                 maxLength={50}
-                className="w-full bg-transparent text-sm text-gray-800 placeholder:text-gray-400 outline-none select-text"
+                className="w-full bg-transparent text-[15px] text-gray-800 placeholder:text-gray-400 outline-none select-text"
               />
             </div>
             {type === "expense" && (
               <button
                 type="button"
                 onClick={() => setExcludeFromBudget((v) => !v)}
-                className={`px-2 py-1 rounded-full text-[11px] font-medium shrink-0 transition-colors border ${
+                className={`px-2.5 py-1.5 rounded-full text-xs font-medium shrink-0 transition-colors border ${
                   excludeFromBudget
                     ? "bg-amber-100 text-amber-800 border-amber-300"
                     : "bg-white text-gray-500 border-gray-200"
@@ -352,12 +352,12 @@ export function QuickAddSheet({
                 {excludeFromBudget ? "不计预算" : "计入预算"}
               </button>
             )}
-            <div className="text-right font-semibold text-2xl text-gray-900 tabular-nums shrink-0 max-w-[42%] truncate">
+            <div className="text-right font-bold text-3xl text-gray-900 tabular-nums shrink-0 max-w-[44%] truncate">
               {expr}
             </div>
           </div>
 
-          {/* 4x4 键盘网格 */}
+          {/* 4x4 大号计算器键盘网格（单键高度 72px，大拇指更好按） */}
           <div className="grid grid-cols-4 gap-px bg-gray-200">
             {["7", "8", "9"].map((n) => (
               <KeyButton key={n} label={n} onClick={() => handleDigit(n)} />
@@ -365,7 +365,7 @@ export function QuickAddSheet({
             <button
               type="button"
               onClick={() => setShowDatePicker((v) => !v)}
-              className="h-14 bg-white active:bg-gray-100 flex items-center justify-center gap-1 text-sm font-medium text-gray-700"
+              className="h-[72px] bg-white active:bg-gray-100 flex items-center justify-center gap-1.5 text-[15px] font-medium text-gray-700"
             >
               <Calendar className="w-4 h-4 text-gray-500" />
               <span>{formatDateChip(occurredOn)}</span>
@@ -387,14 +387,14 @@ export function QuickAddSheet({
               type="button"
               onClick={handleBackspace}
               aria-label="退格"
-              className="h-14 bg-white active:bg-gray-100 flex items-center justify-center text-gray-700"
+              className="h-[72px] bg-white active:bg-gray-100 flex items-center justify-center text-gray-700"
             >
-              <Delete className="w-5 h-5" />
+              <Delete className="w-6 h-6" />
             </button>
             <button
               type="button"
               onClick={handleSubmitOrEquals}
-              className="h-14 bg-brand text-brand-text active:brightness-95 flex items-center justify-center text-base font-bold"
+              className="h-[72px] bg-brand text-brand-text active:brightness-95 flex items-center justify-center text-lg font-bold"
             >
               {pendingEquals ? "=" : "完成"}
             </button>
@@ -410,7 +410,7 @@ function KeyButton({ label, onClick }: { label: string; onClick: () => void }) {
     <button
       type="button"
       onClick={onClick}
-      className="h-14 bg-white active:bg-gray-100 flex items-center justify-center text-xl font-medium text-gray-900 tabular-nums"
+      className="h-[72px] bg-white active:bg-gray-100 flex items-center justify-center text-2xl font-semibold text-gray-900 tabular-nums"
     >
       {label}
     </button>

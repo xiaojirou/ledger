@@ -11,6 +11,7 @@ import React, {
 import type { User } from "@supabase/supabase-js";
 import { DEFAULT_CATEGORIES, THEMES } from "@/lib/constants";
 import { generateId } from "@/lib/format";
+import { idbCache } from "@/lib/idbCache";
 import { ledgerRepo } from "@/lib/repository";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
 import { cloudRepo } from "@/lib/supabaseRepository";
@@ -104,6 +105,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
   userRef.current = user;
   const categoriesRef = useRef<Category[]>(DEFAULT_CATEGORIES);
   const transactionsRef = useRef<Transaction[]>([]);
+  const lastSyncAtRef = useRef<string | null>(null);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -132,42 +134,118 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const persistTransactionsLocally = useCallback((next: Transaction[]) => {
-    if (userRef.current) {
-      // 云端模式下本地仅缓存最近 500 条用于秒开，永不触发 localStorage 5MB 上限
-      ledgerRepo.saveTransactionsCache(next, 500);
+    const current = userRef.current;
+    if (current) {
+      // 云端模式下将全量账单异步存入 IndexedDB（几百 MB 配额，永不爆 5MB，下次秒开即准确总笔数）
+      const syncStamp = new Date().toISOString();
+      lastSyncAtRef.current = syncStamp;
+      void idbCache.saveSnapshot({
+        userId: current.id,
+        categories: categoriesRef.current,
+        transactions: next,
+        lastSyncAt: syncStamp,
+      });
     } else {
       ledgerRepo.saveTransactions(next);
       setLocalBackupCount(next.length);
     }
   }, []);
 
+  const persistCategoriesLocally = useCallback((nextCats: Category[]) => {
+    const current = userRef.current;
+    if (current) {
+      void idbCache.saveSnapshot({
+        userId: current.id,
+        categories: nextCats,
+        transactions: transactionsRef.current,
+        lastSyncAt: lastSyncAtRef.current || new Date().toISOString(),
+      });
+    } else {
+      ledgerRepo.saveCategories(nextCats);
+    }
+  }, []);
+
   const syncFromCloud = useCallback(
-    async (targetUser: User, silent = false) => {
+    async (targetUser: User, silent = false, forceFull = false) => {
       setSyncStatus("syncing");
       try {
+        // 1. 优先从 IndexedDB 秒读全量快照，打开瞬间即展示准确的记账总天数与总笔数
+        let cached = await idbCache.loadSnapshot(targetUser.id);
+        if (cached && cached.transactions.length > 0 && transactionsRef.current.length !== cached.transactions.length) {
+          categoriesRef.current = cached.categories.length > 0 ? cached.categories : DEFAULT_CATEGORIES;
+          transactionsRef.current = cached.transactions;
+          lastSyncAtRef.current = cached.lastSyncAt;
+          setCategories(categoriesRef.current);
+          setTransactions(cached.transactions);
+        }
+
         const timeoutPromise = new Promise<never>((_, reject) => {
           setTimeout(() => reject(new Error("云端同步超时（30s）")), 30000);
         });
 
-        const { categories: cloudCats, transactions: cloudTxs } = await Promise.race([
-          cloudRepo.fetchAll(targetUser.id),
-          timeoutPromise,
-        ]);
+        let finalCats: Category[];
+        let finalTxs: Transaction[];
 
-        let finalCats = cloudCats;
+        // 2. 若非强制全量刷新且本地已有全量快照，先走极速增量校验（约 200ms）
+        if (!forceFull && cached && cached.lastSyncAt) {
+          const delta = await Promise.race([
+            cloudRepo.fetchDeltaCheck(targetUser.id, cached.lastSyncAt),
+            timeoutPromise,
+          ]);
+
+          const canUseDelta =
+            delta.totalCount === cached.transactions.length &&
+            delta.updatedTransactions.length < 500;
+
+          if (canUseDelta) {
+            finalCats = delta.categories.length > 0 ? delta.categories : cached.categories;
+            if (delta.updatedTransactions.length > 0) {
+              const map = new Map(cached.transactions.map((t) => [t.id, t]));
+              for (const tx of delta.updatedTransactions) {
+                map.set(tx.id, tx);
+              }
+              finalTxs = Array.from(map.values());
+            } else {
+              finalTxs = cached.transactions;
+            }
+          } else {
+            // 总笔数有变化（另一端新增/删除）或变动过大，走并发全量拉取
+            const full = await Promise.race([
+              cloudRepo.fetchAll(targetUser.id),
+              timeoutPromise,
+            ]);
+            finalCats = full.categories;
+            finalTxs = full.transactions;
+          }
+        } else {
+          // 首次同步或手动刷新：并发分页拉取全部数据
+          const full = await Promise.race([
+            cloudRepo.fetchAll(targetUser.id),
+            timeoutPromise,
+          ]);
+          finalCats = full.categories;
+          finalTxs = full.transactions;
+        }
+
         if (finalCats.length === 0) {
-          // 首次登录的新账号：自动初始化默认分类
           await cloudRepo.upsertCategories(targetUser.id, DEFAULT_CATEGORIES);
           finalCats = DEFAULT_CATEGORIES;
         }
 
+        const syncTime = new Date().toISOString();
         categoriesRef.current = finalCats;
-        transactionsRef.current = cloudTxs;
+        transactionsRef.current = finalTxs;
+        lastSyncAtRef.current = syncTime;
         setCategories(finalCats);
-        setTransactions(cloudTxs);
-        // 同步缓存最近 500 条到本地，确保下次打开秒开且不超 5MB 上限
-        ledgerRepo.saveCategories(finalCats);
-        ledgerRepo.saveTransactionsCache(cloudTxs, 500);
+        setTransactions(finalTxs);
+
+        // 全量快照持久化到 IndexedDB
+        void idbCache.saveSnapshot({
+          userId: targetUser.id,
+          categories: finalCats,
+          transactions: finalTxs,
+          lastSyncAt: syncTime,
+        });
 
         // 同步云端月度预算设置（若云端已有配置则覆盖本地）
         const cloudBudget = await cloudRepo.fetchMonthlyBudget(targetUser.id);
@@ -178,7 +256,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
 
         setSyncStatus("synced");
         if (!silent) {
-          showToast(`云端已同步（共 ${cloudTxs.length} 笔）`);
+          showToast(`云端已同步（共 ${finalTxs.length} 笔）`);
         }
       } catch (err) {
         console.error("Supabase sync error:", err);
@@ -320,7 +398,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
 
   const refreshCloudData = useCallback(async () => {
     if (!userRef.current) return;
-    await syncFromCloud(userRef.current, false);
+    await syncFromCloud(userRef.current, false, true);
   }, [syncFromCloud]);
 
   const uploadLocalToCloud = useCallback(async () => {
@@ -365,7 +443,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       runCloudTask((uid) => cloudRepo.upsertTransactions(uid, [tx]));
       showToast("记账成功");
     },
-    [persistTransactionsLocally, runCloudTask, showToast]
+    [persistCategoriesLocally, persistTransactionsLocally, runCloudTask, showToast]
   );
 
   const batchAddTransactions = useCallback(
@@ -422,7 +500,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
 
       showToast(`已成功导入 ${dedupedCreated.length} 笔账单`);
     },
-    [persistTransactionsLocally, runCloudTask, showToast]
+    [persistCategoriesLocally, persistTransactionsLocally, runCloudTask, showToast]
   );
 
   const updateTransaction = useCallback(
@@ -461,7 +539,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       runCloudTask((uid) => cloudRepo.upsertTransactions(uid, [target]));
       showToast("已更新记录");
     },
-    [persistTransactionsLocally, runCloudTask, showToast]
+    [persistCategoriesLocally, persistTransactionsLocally, runCloudTask, showToast]
   );
 
   const toggleExcludeFromBudget = useCallback(
@@ -487,7 +565,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       runCloudTask((uid) => cloudRepo.upsertTransactions(uid, [target]));
       showToast(target.exclude_from_budget ? "已设为不计入预算" : "已恢复计入预算");
     },
-    [persistTransactionsLocally, runCloudTask, showToast]
+    [persistCategoriesLocally, persistTransactionsLocally, runCloudTask, showToast]
   );
 
   const setMonthlyBudget = useCallback(
@@ -512,7 +590,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       runCloudTask((uid) => cloudRepo.deleteTransaction(uid, id));
       showToast("已删除记录");
     },
-    [persistTransactionsLocally, runCloudTask, showToast]
+    [persistCategoriesLocally, persistTransactionsLocally, runCloudTask, showToast]
   );
 
   const addCategory = useCallback(
@@ -533,11 +611,11 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       const next = [...categoriesRef.current, createdCat];
       categoriesRef.current = next;
       setCategories(next);
-      ledgerRepo.saveCategories(next);
+      persistCategoriesLocally(next);
       runCloudTask((uid) => cloudRepo.upsertCategories(uid, [createdCat]));
       showToast("已添加分类");
     },
-    [runCloudTask, showToast]
+    [persistCategoriesLocally, runCloudTask, showToast]
   );
 
   const deleteCategory = useCallback(
@@ -547,11 +625,11 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       const next = categoriesRef.current.filter((c) => c.id !== id);
       categoriesRef.current = next;
       setCategories(next);
-      ledgerRepo.saveCategories(next);
+      persistCategoriesLocally(next);
       runCloudTask((uid) => cloudRepo.deleteCategory(uid, id));
       showToast("已删除分类");
     },
-    [runCloudTask, showToast]
+    [persistCategoriesLocally, runCloudTask, showToast]
   );
 
   const toggleCategoryVisibility = useCallback(
@@ -568,10 +646,10 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       const target: Category = updatedCat;
       categoriesRef.current = next;
       setCategories(next);
-      ledgerRepo.saveCategories(next);
+      persistCategoriesLocally(next);
       runCloudTask((uid) => cloudRepo.upsertCategories(uid, [target]));
     },
-    [runCloudTask]
+    [persistCategoriesLocally, runCloudTask]
   );
 
   const setTheme = useCallback(
@@ -595,7 +673,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
         transactionsRef.current = nextTxs;
         setCategories(nextCats);
         setTransactions(nextTxs);
-        ledgerRepo.saveCategories(nextCats);
+        persistCategoriesLocally(nextCats);
         persistTransactionsLocally(nextTxs);
         if (userRef.current) {
           runCloudTask((uid) => cloudRepo.replaceAll(uid, nextCats, nextTxs));
@@ -613,7 +691,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
         const mergedCats = Array.from(catMap.values());
         categoriesRef.current = mergedCats;
         setCategories(mergedCats);
-        ledgerRepo.saveCategories(mergedCats);
+        persistCategoriesLocally(mergedCats);
 
         const txMap = new Map(transactionsRef.current.map((t) => [t.id, t]));
         const addedTxs: Transaction[] = [];
@@ -640,7 +718,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
         showToast(`已合并新增 ${addedTxs.length} 条记录`);
       }
     },
-    [persistTransactionsLocally, runCloudTask, showToast]
+    [persistCategoriesLocally, persistTransactionsLocally, runCloudTask, showToast]
   );
 
   const clearAllTransactions = useCallback(() => {
