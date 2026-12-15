@@ -87,6 +87,27 @@ interface LedgerContextValue {
   clearAllTransactions: () => void;
 }
 
+const LAST_UID_KEY = "shark_ledger_last_uid_v1";
+
+function getLastUid(): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    return window.localStorage.getItem(LAST_UID_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function setLastUid(uid: string | null): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (uid) window.localStorage.setItem(LAST_UID_KEY, uid);
+    else window.localStorage.removeItem(LAST_UID_KEY);
+  } catch {
+    // ignore
+  }
+}
+
 const LedgerContext = createContext<LedgerContextValue | null>(null);
 
 export function LedgerProvider({ children }: { children: React.ReactNode }) {
@@ -270,18 +291,31 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
     [showToast]
   );
 
-  // 初始化本地数据（立即渲染首屏，不阻塞）& 后台监听 Supabase Auth 会话
+  // 初始化本地数据（立即渲染首屏，不阻塞）& 并行预读 IndexedDB 全量快照 & 后台监听 Supabase Auth 会话
   useEffect(() => {
     loadLocalState();
-    // 立即结束首屏加载态，避免弱网/代理波动时卡死在“加载中...”
     setReady(true);
+
+    let mounted = true;
+
+    // 并行预读上次登录用户的 IndexedDB 全量快照，无需等待 getSession 即可秒出完整总笔数
+    const cachedUid = getLastUid();
+    if (cachedUid) {
+      void idbCache.loadSnapshot(cachedUid).then((snap) => {
+        if (!mounted || !snap || snap.transactions.length === 0) return;
+        categoriesRef.current =
+          snap.categories.length > 0 ? snap.categories : DEFAULT_CATEGORIES;
+        transactionsRef.current = snap.transactions;
+        lastSyncAtRef.current = snap.lastSyncAt;
+        setCategories(categoriesRef.current);
+        setTransactions(snap.transactions);
+      });
+    }
 
     const supabase = getSupabaseClient();
     if (!supabase) {
       return;
     }
-
-    let mounted = true;
 
     supabase.auth
       .getSession()
@@ -289,6 +323,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
         if (!mounted) return;
         const currentUser = data.session?.user || null;
         setUser(currentUser);
+        setLastUid(currentUser?.id || null);
         if (currentUser) {
           void syncFromCloud(currentUser, true);
         }
@@ -305,9 +340,11 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
         if (!mounted) return;
         const nextUser = session?.user || null;
         setUser(nextUser);
+        setLastUid(nextUser?.id || null);
         if (event === "SIGNED_IN" && nextUser) {
           void syncFromCloud(nextUser, true);
         } else if (event === "SIGNED_OUT") {
+          lastSyncAtRef.current = null;
           loadLocalState();
         }
       }

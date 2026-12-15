@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import { ServiceWorkerRegister } from "@/components/ServiceWorkerRegister";
 import { LedgerProvider } from "@/context/LedgerContext";
 import "./globals.css";
 
@@ -34,6 +35,7 @@ export default function RootLayout({
   return (
     <html lang="zh-CN">
       <body className="antialiased select-none">
+        <ServiceWorkerRegister />
         <LedgerProvider>{children}</LedgerProvider>
       </body>
     </html>

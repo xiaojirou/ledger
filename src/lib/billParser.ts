@@ -1,4 +1,3 @@
-import * as XLSX from "xlsx";
 import { parseYuanToCents } from "@/lib/format";
 import { Category, Transaction, TransactionType } from "@/types/ledger";
 
@@ -269,9 +268,10 @@ function buildCleanNote(counterparty: string, product: string, remark: string): 
 }
 
 /**
- * 从 Excel (.xlsx/.xls) 二进制读取首个工作表并转为二维字符串数组
+ * 从 Excel (.xlsx/.xls) 二进制读取首个工作表并转为二维字符串数组（按需动态加载 xlsx，不占首屏体积）
  */
-export function parseExcelRows(buffer: ArrayBuffer): string[][] {
+export async function parseExcelRows(buffer: ArrayBuffer): Promise<string[][]> {
+  const XLSX = await import("xlsx");
   const workbook = XLSX.read(buffer, { type: "array", cellDates: false });
   const firstSheetName = workbook.SheetNames[0];
   if (!firstSheetName) return [];
@@ -298,7 +298,9 @@ export async function parseBillFile(
   const lowerName = file.name.toLowerCase();
   const isExcel = lowerName.endsWith(".xlsx") || lowerName.endsWith(".xls");
 
-  const rows = isExcel ? parseExcelRows(buffer) : parseCsvRows(decodeCsvBuffer(buffer));
+  const rows = isExcel
+    ? await parseExcelRows(buffer)
+    : parseCsvRows(decodeCsvBuffer(buffer));
   return parseBillRows(rows, categories, existingTransactions);
 }
 
