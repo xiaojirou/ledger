@@ -103,12 +103,18 @@ function buildMonthOptions(): PeriodOption[] {
   return options;
 }
 
-function buildYearOptions(): PeriodOption[] {
+function buildYearOptions(transactions: Transaction[]): PeriodOption[] {
   const currentYear = new Date().getFullYear();
+  let minYear = currentYear - 3;
+  for (const tx of transactions) {
+    const y = parseInt(tx.occurred_on.slice(0, 4), 10);
+    if (Number.isFinite(y) && y >= 2000 && y < minYear) {
+      minYear = y;
+    }
+  }
   const options: PeriodOption[] = [];
 
-  for (let i = 3; i >= 0; i--) {
-    const y = currentYear - i;
+  for (let y = minYear; y <= currentYear; y++) {
     const slots = Array.from({ length: 12 }, (_, idx) => {
       const m = idx + 1;
       return {
@@ -119,7 +125,7 @@ function buildYearOptions(): PeriodOption[] {
 
     options.push({
       key: `year-${y}`,
-      label: i === 0 ? "今年" : `${y}年`,
+      label: y === currentYear ? "今年" : `${y}年`,
       start: `${y}-01-01`,
       end: `${y}-12-31`,
       slots,
@@ -156,8 +162,8 @@ export function ChartsView({
   const periodOptions = useMemo(() => {
     if (periodMode === "week") return buildWeekOptions();
     if (periodMode === "month") return buildMonthOptions();
-    return buildYearOptions();
-  }, [periodMode]);
+    return buildYearOptions(transactions);
+  }, [periodMode, transactions]);
 
   const activePeriod = useMemo(() => {
     if (selectedOffset < 0 || selectedOffset >= periodOptions.length) {
@@ -374,6 +380,7 @@ export function ChartsView({
                   strokeWidth={2.2}
                   dot={{ r: 2.5, fill: lineColor, strokeWidth: 0 }}
                   activeDot={{ r: 5 }}
+                  isAnimationActive={false}
                 />
               </LineChart>
             </ResponsiveContainer>

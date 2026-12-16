@@ -110,7 +110,38 @@ export function SettingsView({ openCategoryModalTrigger = 0 }: SettingsViewProps
           showToast("备份文件格式无效");
           return;
         }
-        setPendingBackup(parsed);
+        // 严格清洗脏数据，防止非法金额/日期写入导致统计 NaN
+        const validTxs = parsed.transactions.filter(
+          (tx) =>
+            tx &&
+            typeof tx.id === "string" &&
+            tx.id.trim().length > 0 &&
+            (tx.type === "expense" || tx.type === "income") &&
+            typeof tx.amount_cents === "number" &&
+            Number.isFinite(tx.amount_cents) &&
+            tx.amount_cents > 0 &&
+            typeof tx.occurred_on === "string" &&
+            /^\d{4}-\d{2}-\d{2}$/.test(tx.occurred_on)
+        );
+        const validCats = Array.isArray(parsed.categories)
+          ? parsed.categories.filter(
+              (c) =>
+                c &&
+                typeof c.id === "string" &&
+                typeof c.name === "string" &&
+                (c.type === "expense" || c.type === "income")
+            )
+          : [];
+        if (validTxs.length === 0 && parsed.transactions.length > 0) {
+          showToast("备份文件中没有合法的账单记录");
+          return;
+        }
+        setPendingBackup({
+          version: 1,
+          exported_at: parsed.exported_at || new Date().toISOString(),
+          categories: validCats,
+          transactions: validTxs,
+        });
       } catch {
         showToast("无法解析 JSON 文件");
       }
@@ -120,17 +151,36 @@ export function SettingsView({ openCategoryModalTrigger = 0 }: SettingsViewProps
   };
 
   const handleCreateCategory = () => {
-    if (!newCatName.trim()) {
+    const trimmed = newCatName.trim().slice(0, 6);
+    if (!trimmed) {
       showToast("请输入分类名称");
       return;
     }
+    const duplicate = categories.some(
+      (c) => c.type === catTab && c.name.trim() === trimmed
+    );
+    if (duplicate) {
+      showToast(`已存在名为「${trimmed}」的分类`);
+      return;
+    }
     addCategory({
-      name: newCatName.trim(),
+      name: trimmed,
       type: catTab,
       icon: newCatIcon,
     });
     setNewCatName("");
     setShowAddCatForm(false);
+  };
+
+  const handleToggleCategoryVisibility = (catId: string, currentlyHidden?: boolean) => {
+    if (!currentlyHidden) {
+      const visibleCount = filteredCats.filter((c) => !c.hidden).length;
+      if (visibleCount <= 1) {
+        showToast("至少需要保留 1 个可见分类");
+        return;
+      }
+    }
+    toggleCategoryVisibility(catId);
   };
 
   const filteredCats = useMemo(
@@ -448,7 +498,7 @@ export function SettingsView({ openCategoryModalTrigger = 0 }: SettingsViewProps
                   <div className="flex items-center gap-1">
                     <button
                       type="button"
-                      onClick={() => toggleCategoryVisibility(cat.id)}
+                      onClick={() => handleToggleCategoryVisibility(cat.id, cat.hidden)}
                       className="p-2 text-gray-400 active:text-gray-700"
                       title={cat.hidden ? "显示分类" : "隐藏分类"}
                     >

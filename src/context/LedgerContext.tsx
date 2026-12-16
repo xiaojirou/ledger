@@ -127,6 +127,8 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
   const categoriesRef = useRef<Category[]>(DEFAULT_CATEGORIES);
   const transactionsRef = useRef<Transaction[]>([]);
   const lastSyncAtRef = useRef<string | null>(null);
+  // 本地写操作版本号：防止后台异步预读/同步返回时用旧快照覆盖用户刚刚录入的新账单
+  const localMutationVersionRef = useRef<number>(0);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -155,6 +157,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const persistTransactionsLocally = useCallback((next: Transaction[]) => {
+    localMutationVersionRef.current += 1;
     const current = userRef.current;
     if (current) {
       // 云端模式下将全量账单异步存入 IndexedDB（几百 MB 配额，永不爆 5MB，下次秒开即准确总笔数）
@@ -173,6 +176,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const persistCategoriesLocally = useCallback((nextCats: Category[]) => {
+    localMutationVersionRef.current += 1;
     const current = userRef.current;
     if (current) {
       void idbCache.saveSnapshot({
@@ -188,11 +192,17 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
 
   const syncFromCloud = useCallback(
     async (targetUser: User, silent = false, forceFull = false) => {
+      const startMutationVersion = localMutationVersionRef.current;
       setSyncStatus("syncing");
       try {
         // 1. 优先从 IndexedDB 秒读全量快照，打开瞬间即展示准确的记账总天数与总笔数
-        let cached = await idbCache.loadSnapshot(targetUser.id);
-        if (cached && cached.transactions.length > 0 && transactionsRef.current.length !== cached.transactions.length) {
+        const cached = await idbCache.loadSnapshot(targetUser.id);
+        if (
+          cached &&
+          cached.transactions.length > 0 &&
+          localMutationVersionRef.current === startMutationVersion &&
+          transactionsRef.current.length !== cached.transactions.length
+        ) {
           categoriesRef.current = cached.categories.length > 0 ? cached.categories : DEFAULT_CATEGORIES;
           transactionsRef.current = cached.transactions;
           lastSyncAtRef.current = cached.lastSyncAt;
@@ -253,6 +263,12 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
           finalCats = DEFAULT_CATEGORIES;
         }
 
+        // 若同步请求在途期间用户已经执行了本地写操作（如秒点记账），且非手动强刷，不覆盖用户刚写入的新状态
+        if (!forceFull && localMutationVersionRef.current !== startMutationVersion) {
+          setSyncStatus("synced");
+          return;
+        }
+
         const syncTime = new Date().toISOString();
         categoriesRef.current = finalCats;
         transactionsRef.current = finalTxs;
@@ -300,9 +316,17 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
 
     // 并行预读上次登录用户的 IndexedDB 全量快照，无需等待 getSession 即可秒出完整总笔数
     const cachedUid = getLastUid();
+    const preloadVersion = localMutationVersionRef.current;
     if (cachedUid) {
       void idbCache.loadSnapshot(cachedUid).then((snap) => {
-        if (!mounted || !snap || snap.transactions.length === 0) return;
+        if (
+          !mounted ||
+          !snap ||
+          snap.transactions.length === 0 ||
+          localMutationVersionRef.current !== preloadVersion
+        ) {
+          return;
+        }
         categoriesRef.current =
           snap.categories.length > 0 ? snap.categories : DEFAULT_CATEGORIES;
         transactionsRef.current = snap.transactions;

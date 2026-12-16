@@ -1,5 +1,5 @@
-// JR记账 PWA Service Worker — 本地缓存静态资源，实现 iPhone 桌面图标秒开
-const CACHE_NAME = "jr-ledger-static-v1";
+// JR记账 PWA Service Worker — 本地缓存静态资源，同时防止新版部署导致旧 HTML 引用 404 chunk
+const CACHE_NAME = "jr-ledger-static-v2";
 const APP_SHELL_URLS = ["/", "/manifest.json", "/icon.svg"];
 
 self.addEventListener("install", (event) => {
@@ -27,6 +27,21 @@ self.addEventListener("activate", (event) => {
   );
 });
 
+function fetchWithTimeout(request, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("timeout")), timeoutMs);
+    fetch(request)
+      .then((res) => {
+        clearTimeout(timer);
+        resolve(res);
+      })
+      .catch((err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+  });
+}
+
 self.addEventListener("fetch", (event) => {
   const req = event.request;
   if (req.method !== "GET") return;
@@ -52,8 +67,25 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // 页面导航与 manifest/图标：Stale-While-Revalidate（先秒出本地缓存，后台静默拉取新版更新缓存）
-  if (req.mode === "navigate" || APP_SHELL_URLS.includes(url.pathname)) {
+  // 页面导航（HTML）：Network-First（1.5s 超时自动回退本地缓存），避免新版部署后旧 HTML 请求已删除 chunk 404
+  if (req.mode === "navigate") {
+    event.respondWith(
+      caches.open(CACHE_NAME).then((cache) =>
+        fetchWithTimeout(req, 1500)
+          .then((res) => {
+            if (res && res.status === 200) {
+              cache.put(req, res.clone());
+            }
+            return res;
+          })
+          .catch(() => cache.match(req).then((cached) => cached || fetch(req)))
+      )
+    );
+    return;
+  }
+
+  // manifest / 图标：Stale-While-Revalidate
+  if (APP_SHELL_URLS.includes(url.pathname)) {
     event.respondWith(
       caches.open(CACHE_NAME).then((cache) =>
         cache.match(req).then((cached) => {
@@ -65,7 +97,6 @@ self.addEventListener("fetch", (event) => {
               return res;
             })
             .catch(() => cached);
-
           return cached || networkPromise;
         })
       )

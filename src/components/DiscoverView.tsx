@@ -12,7 +12,7 @@ import {
   X,
 } from "lucide-react";
 import { useLedger } from "@/context/LedgerContext";
-import { formatCents, parseYuanToCents } from "@/lib/format";
+import { centsToInputString, formatCents, parseYuanToCents } from "@/lib/format";
 import { CategoryIcon } from "@/lib/icons";
 import { Transaction } from "@/types/ledger";
 
@@ -221,7 +221,7 @@ export function DiscoverView({ onEditTransaction }: DiscoverViewProps) {
 
   const openBudgetEditor = () => {
     setBudgetInput(
-      monthlyBudgetCents > 0 ? String(Math.round(monthlyBudgetCents / 100)) : ""
+      monthlyBudgetCents > 0 ? centsToInputString(monthlyBudgetCents) : ""
     );
     setShowBudgetModal(true);
   };
@@ -865,7 +865,7 @@ export function DiscoverView({ onEditTransaction }: DiscoverViewProps) {
                   <input
                     type="number"
                     min="0"
-                    step="1"
+                    step="0.01"
                     value={budgetInput}
                     onChange={(e) => setBudgetInput(e.target.value)}
                     placeholder="例如 5000"

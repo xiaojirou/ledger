@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Calendar, Delete, Settings, X } from "lucide-react";
 import { useLedger } from "@/context/LedgerContext";
 import {
@@ -37,16 +37,45 @@ export function QuickAddSheet({
   const [excludeFromBudget, setExcludeFromBudget] = useState<boolean>(false);
   const [showDatePicker, setShowDatePicker] = useState(false);
 
+  const categoriesRef = useRef(categories);
+  categoriesRef.current = categories;
+  const initializedKeyRef = useRef<string | null>(null);
+
   const visibleCategories = useMemo(
     () =>
       categories
-        .filter((c) => c.type === type && !c.hidden)
+        .filter(
+          (c) =>
+            c.type === type &&
+            (!c.hidden || (editingTx && c.id === editingTx.category_id))
+        )
         .sort((a, b) => a.sort_order - b.sort_order),
-    [categories, type]
+    [categories, type, editingTx]
   );
 
+  const blurActiveInput = () => {
+    if (
+      typeof document !== "undefined" &&
+      document.activeElement instanceof HTMLElement &&
+      document.activeElement.tagName === "INPUT"
+    ) {
+      document.activeElement.blur();
+    }
+  };
+
+  // 仅在弹窗刚打开或切换编辑对象时初始化表单，绝不因后台同步刷新 categories 而清空用户输入
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      initializedKeyRef.current = null;
+      return;
+    }
+
+    const sessionKey = editingTx ? `edit:${editingTx.id}` : "new";
+    if (initializedKeyRef.current === sessionKey) {
+      return;
+    }
+    initializedKeyRef.current = sessionKey;
+
     if (editingTx) {
       setType(editingTx.type);
       setSelectedCategoryId(editingTx.category_id);
@@ -56,7 +85,7 @@ export function QuickAddSheet({
       setExcludeFromBudget(Boolean(editingTx.exclude_from_budget));
     } else {
       setType("expense");
-      const firstExp = categories
+      const firstExp = categoriesRef.current
         .filter((c) => c.type === "expense" && !c.hidden)
         .sort((a, b) => a.sort_order - b.sort_order)[0];
       setSelectedCategoryId(firstExp?.id || "");
@@ -66,7 +95,16 @@ export function QuickAddSheet({
       setExcludeFromBudget(false);
     }
     setShowDatePicker(false);
-  }, [open, editingTx, categories]);
+  }, [open, editingTx]);
+
+  // 兜底：若刚打开时分类尚未选定且分类列表随后加载完成，仅补选默认分类，不触碰金额与备注
+  useEffect(() => {
+    if (!open || selectedCategoryId) return;
+    const first = visibleCategories[0];
+    if (first) {
+      setSelectedCategoryId(first.id);
+    }
+  }, [open, selectedCategoryId, visibleCategories]);
 
   const handleSwitchType = (nextType: TransactionType) => {
     if (nextType === type) return;
@@ -84,6 +122,7 @@ export function QuickAddSheet({
   }, [expr]);
 
   const handleDigit = (digit: string) => {
+    blurActiveInput();
     setExpr((prev) => {
       // 获取当前正在输入的最后一个数字段
       const segments = prev.split(/[+-]/);
@@ -107,6 +146,7 @@ export function QuickAddSheet({
   };
 
   const handleDot = () => {
+    blurActiveInput();
     setExpr((prev) => {
       const segments = prev.split(/[+-]/);
       const lastSeg = segments[segments.length - 1] || "";
@@ -117,22 +157,28 @@ export function QuickAddSheet({
   };
 
   const handleOperator = (op: "+" | "-") => {
-    setExpr((prev) => {
-      if (prev === "0") return "0";
-      if (/[+-]$/.test(prev)) {
-        return prev.slice(0, -1) + op;
+    blurActiveInput();
+    if (expr === "0") return;
+    if (/[+-]$/.test(expr)) {
+      setExpr(expr.slice(0, -1) + op);
+      return;
+    }
+    // 如果已有待计算算式，先在 setState 外求出中间结果再接运算符，避免在 updater 内调用 showToast
+    if (hasPendingOperator(expr)) {
+      const res = evaluateExpressionToCents(expr);
+      if (res <= 0) {
+        showToast("中间计算结果需大于 0");
+        setExpr("0");
+        return;
       }
-      // 如果已有待计算算式，先求出中间结果再接运算符，防止算式过长
-      if (hasPendingOperator(prev)) {
-        const res = evaluateExpressionToCents(prev);
-        if (res <= 0) return "0";
-        return centsToInputString(res) + op;
-      }
-      return prev + op;
-    });
+      setExpr(centsToInputString(res) + op);
+      return;
+    }
+    setExpr(expr + op);
   };
 
   const handleBackspace = () => {
+    blurActiveInput();
     setExpr((prev) => {
       if (prev.length <= 1) return "0";
       const next = prev.slice(0, -1);
@@ -253,6 +299,7 @@ export function QuickAddSheet({
                     }`}
                   >
                     {cat.name}
+                    {cat.hidden ? "(已隐藏)" : ""}
                   </span>
                 </button>
               );
@@ -352,7 +399,15 @@ export function QuickAddSheet({
                 {excludeFromBudget ? "不计预算" : "计入预算"}
               </button>
             )}
-            <div className="text-right font-bold text-3xl text-gray-900 tabular-nums shrink-0 max-w-[44%] truncate">
+            <div
+              className={`text-right font-bold text-gray-900 tabular-nums shrink-0 leading-none ${
+                expr.length > 10
+                  ? "text-lg"
+                  : expr.length > 7
+                    ? "text-xl"
+                    : "text-3xl"
+              }`}
+            >
               {expr}
             </div>
           </div>

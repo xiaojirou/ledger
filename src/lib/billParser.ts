@@ -270,8 +270,11 @@ function buildCleanNote(counterparty: string, product: string, remark: string): 
 /**
  * 从 Excel (.xlsx/.xls) 二进制读取首个工作表并转为二维字符串数组（按需动态加载 xlsx，不占首屏体积）
  */
-export async function parseExcelRows(buffer: ArrayBuffer): Promise<string[][]> {
-  const XLSX = await import("xlsx");
+export async function parseExcelRows(
+  buffer: ArrayBuffer,
+  xlsxLib?: typeof import("xlsx")
+): Promise<string[][]> {
+  const XLSX = xlsxLib ?? (await import("xlsx"));
   const workbook = XLSX.read(buffer, { type: "array", cellDates: false });
   const firstSheetName = workbook.SheetNames[0];
   if (!firstSheetName) return [];
@@ -378,6 +381,7 @@ export function parseBillRows(
   const existingIds = new Set<string>(existingTransactions.map((tx) => tx.id));
 
   const items: ParsedBillItem[] = [];
+  const seenExternalIds = new Map<string, number>();
   let skippedNeutral = 0;
   let skippedRefundOrClosed = 0;
   let duplicateCount = 0;
@@ -437,7 +441,15 @@ export function parseBillRows(
     const matchText = `${rawCat} ${counterparty} ${product} ${remark}`;
     const categoryId = matchCategoryId(txType, matchText, categories);
 
-    const deterministicId = orderId ? `imp-${platform}-${orderId}` : undefined;
+    // 同一文件内若出现相同交易单号（如拆单/退款同单号），追加序号后缀避免互相覆盖与 React key 冲突
+    let deterministicId: string | undefined;
+    if (orderId) {
+      const baseId = `imp-${platform}-${orderId}`;
+      const seenCount = seenExternalIds.get(baseId) || 0;
+      seenExternalIds.set(baseId, seenCount + 1);
+      deterministicId = seenCount === 0 ? baseId : `${baseId}-${seenCount + 1}`;
+    }
+
     const fp = buildFingerprint(occurredOn, txType, amountCents, note);
     const isDuplicate =
       (deterministicId ? existingIds.has(deterministicId) : false) ||
@@ -446,7 +458,7 @@ export function parseBillRows(
     if (isDuplicate) duplicateCount++;
 
     items.push({
-      tempId: deterministicId || `imp-row-${i}-${Date.now()}`,
+      tempId: `${deterministicId || "imp-row"}-${i}`,
       externalId: deterministicId,
       platform,
       occurred_on: occurredOn,
