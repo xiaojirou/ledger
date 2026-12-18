@@ -116,6 +116,25 @@ export const DEFAULT_CATEGORIES: Category[] = [
   },
 ];
 
+export const DEFAULT_CATEGORY_NOTES: Record<string, string> = {
+  "cat-exp-transport": "地铁",
+  "cat-exp-housing": "房租",
+  交通: "地铁",
+  住房: "房租",
+};
+
+export function getDefaultNoteForCategory(category?: {
+  id: string;
+  name: string;
+}): string {
+  if (!category) return "";
+  return (
+    DEFAULT_CATEGORY_NOTES[category.id] ||
+    DEFAULT_CATEGORY_NOTES[category.name] ||
+    ""
+  );
+}
+
 export const AVAILABLE_ICONS = [
   "Utensils",
   "ShoppingBag",

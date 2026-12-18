@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Calendar, Delete, Settings, X } from "lucide-react";
 import { useLedger } from "@/context/LedgerContext";
+import { getDefaultNoteForCategory } from "@/lib/constants";
 import {
   centsToInputString,
   evaluateExpressionToCents,
@@ -40,6 +41,8 @@ export function QuickAddSheet({
   const categoriesRef = useRef(categories);
   categoriesRef.current = categories;
   const initializedKeyRef = useRef<string | null>(null);
+  // 记录当前备注是否由系统自动填充，切换分类时只替换自动备注，绝不覆盖用户手写内容
+  const isAutoNoteRef = useRef<boolean>(false);
 
   const visibleCategories = useMemo(
     () =>
@@ -81,6 +84,7 @@ export function QuickAddSheet({
       setSelectedCategoryId(editingTx.category_id);
       setExpr(centsToInputString(editingTx.amount_cents));
       setNote(editingTx.note || "");
+      isAutoNoteRef.current = false;
       setOccurredOn(editingTx.occurred_on);
       setExcludeFromBudget(Boolean(editingTx.exclude_from_budget));
     } else {
@@ -90,7 +94,9 @@ export function QuickAddSheet({
         .sort((a, b) => a.sort_order - b.sort_order)[0];
       setSelectedCategoryId(firstExp?.id || "");
       setExpr("0");
-      setNote("");
+      const defaultNote = getDefaultNoteForCategory(firstExp);
+      setNote(defaultNote);
+      isAutoNoteRef.current = Boolean(defaultNote);
       setOccurredOn(getTodayStr());
       setExcludeFromBudget(false);
     }
@@ -106,6 +112,20 @@ export function QuickAddSheet({
     }
   }, [open, selectedCategoryId, visibleCategories]);
 
+  const applyDefaultNoteIfSafe = (cat?: { id: string; name: string }) => {
+    if (editingTx) return;
+    if (note.trim() === "" || isAutoNoteRef.current) {
+      const nextDefault = getDefaultNoteForCategory(cat);
+      setNote(nextDefault);
+      isAutoNoteRef.current = Boolean(nextDefault);
+    }
+  };
+
+  const handleSelectCategory = (cat: { id: string; name: string }) => {
+    setSelectedCategoryId(cat.id);
+    applyDefaultNoteIfSafe(cat);
+  };
+
   const handleSwitchType = (nextType: TransactionType) => {
     if (nextType === type) return;
     setType(nextType);
@@ -113,6 +133,7 @@ export function QuickAddSheet({
       .filter((c) => c.type === nextType && !c.hidden)
       .sort((a, b) => a.sort_order - b.sort_order)[0];
     setSelectedCategoryId(first?.id || "");
+    applyDefaultNoteIfSafe(first);
   };
 
   const pendingEquals = useMemo(() => {
@@ -281,7 +302,7 @@ export function QuickAddSheet({
                 <button
                   key={cat.id}
                   type="button"
-                  onClick={() => setSelectedCategoryId(cat.id)}
+                  onClick={() => handleSelectCategory(cat)}
                   className="flex flex-col items-center gap-1.5 active:scale-95 transition-transform"
                 >
                   <div
@@ -380,7 +401,10 @@ export function QuickAddSheet({
               <input
                 type="text"
                 value={note}
-                onChange={(e) => setNote(e.target.value)}
+                onChange={(e) => {
+                  isAutoNoteRef.current = false;
+                  setNote(e.target.value);
+                }}
                 placeholder="点击写备注..."
                 maxLength={50}
                 className="w-full bg-transparent text-[15px] text-gray-800 placeholder:text-gray-400 outline-none select-text"

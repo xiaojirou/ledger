@@ -21,7 +21,7 @@ import {
   parseCsvRows,
   parseExcelRows,
 } from "../src/lib/billParser";
-import { DEFAULT_CATEGORIES } from "../src/lib/constants";
+import { DEFAULT_CATEGORIES, getDefaultNoteForCategory } from "../src/lib/constants";
 import {
   buildCsvContent,
   buildJsonBackup,
@@ -236,6 +236,13 @@ test("billParser.ts: handles duplicate order IDs within the same bill file witho
   assert.notEqual(res.items[0].externalId, res.items[1].externalId, "externalId must not collide inside same batch");
   assert.equal(res.items[0].externalId, "imp-wechat-SAME_ORDER_001");
   assert.equal(res.items[1].externalId, "imp-wechat-SAME_ORDER_001-2");
+});
+
+test("constants.ts: returns default notes for 交通 (地铁) and 住房 (房租) only", () => {
+  assert.equal(getDefaultNoteForCategory({ id: "cat-exp-transport", name: "交通" }), "地铁");
+  assert.equal(getDefaultNoteForCategory({ id: "cat-exp-housing", name: "住房" }), "房租");
+  assert.equal(getDefaultNoteForCategory({ id: "cat-exp-food", name: "餐饮" }), "");
+  assert.equal(getDefaultNoteForCategory(undefined), "");
 });
 
 // ============================================================================
